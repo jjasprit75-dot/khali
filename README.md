@@ -1,9 +1,7 @@
 # Trade Signals Pro
 
 ## Full dashboard
-Open `Trade-Signals-Pro-Final.html` in a browser.
+[Open full dashboard](./Trade-Signals-Pro-Final.html)
 
-## Optimized vanilla version
-```bash
-cd trade-signals-vanilla
-python3 -m http.server 8080
+## Optimized vanilla
+[Open vanilla version](./trade-signals-vanilla/)
