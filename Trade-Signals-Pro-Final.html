@@ -593,6 +593,18 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     <div id="ov-sigs-box"><div class="idle"><i></i>No active signals yet…</div></div>
   </div>
 
+  <!-- LIVE BTC / ETH SETUP DIAGNOSTICS -->
+  <div id="signal-diagnostics" class="panel" style="margin:12px 0;padding:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <h3 style="margin:0">BTC / ETH Signal Diagnostics</h3>
+      <span class="mu" id="diag-updated" style="font-size:11px">Checking market data…</span>
+    </div>
+    <div id="diag-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:12px">
+      <div class="idle"><i></i>Loading 1h, 15m and 5m checks…</div>
+    </div>
+    <div class="mu" style="font-size:11px;margin-top:10px">Diagnostics explain what is missing; WATCH is not an entry signal. A trade signal still requires the existing confirmation, backtest and risk filters.</div>
+  </div>
+
   <!-- OVERVIEW: next 3 upcoming meetings (only on Overview tab) -->
   <div id="ov-meet">
     <h3>Upcoming Meetings</h3>
@@ -3628,6 +3640,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         } catch {}
       })));
     } finally { busyMtf = false; }
+    if (typeof refreshSignalDiagnostics === "function") refreshSignalDiagnostics();
   }
   function renderMTF() {
     const box = $("mtf-grid"); if (!box) return;
@@ -3639,6 +3652,70 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       return `<div class="mtf-card"><div class="mtf-top"><span>${esc(m.n)}</span><span class="mu mono" style="font-size:11px;font-weight:600">ADX ${adx != null && isFinite(adx) ? adx.toFixed(0) : "—"}</span></div>
         <div class="mtf-pills">${["15m", "1h", "4h", "1d"].map(tf => pill(tf, st[tf])).join("")}</div></div>`;
     }).join("");
+  }
+
+  /* Live setup diagnostics: 1H bias -> 15m alignment -> 5m trigger.
+     This is a transparent WATCH panel, not a shortcut around the verified signal gates. */
+  let diagBusy = false;
+  async function refreshSignalDiagnostics() {
+    if (diagBusy) return;
+    diagBusy = true;
+    const box = $("diag-grid"), stamp = $("diag-updated");
+    if (!box) { diagBusy = false; return; }
+    try {
+      const cards = await Promise.all(MARKETS.crypto.map(async m => {
+        const st = state.mtf[m.s] || {};
+        const h1 = st["1h"] || 0, m15 = st["15m"] || 0;
+        let m5 = 0, trigger = false, candleNote = "5m data loading", candleCount = 0;
+        try {
+          const raw = await loadCandles(m.s, "5m", 80);
+          const cs = raw.slice(0, -1); candleCount = cs.length;
+          if (cs.length >= 30) {
+            const last = cs[cs.length - 1], prev = cs.slice(-7, -1);
+            const hi = Math.max(...prev.map(c => c.high)), lo = Math.min(...prev.map(c => c.low));
+            const body = Math.abs(last.close - last.open);
+            const lower = Math.min(last.open, last.close) - last.low;
+            const upper = last.high - Math.max(last.open, last.close);
+            const bull = last.close > hi || (last.close > last.open && lower > body * 1.2 && last.close > cs[cs.length - 2].close);
+            const bear = last.close < lo || (last.close < last.open && upper > body * 1.2 && last.close < cs[cs.length - 2].close);
+            m5 = bull ? 1 : bear ? -1 : 0;
+            trigger = !!m5;
+            candleNote = trigger ? (m5 > 0 ? "Bullish 5m trigger" : "Bearish 5m trigger") : "Waiting for 5m break / rejection";
+          } else candleNote = `Insufficient 5m candles (${candleCount}/30)`;
+        } catch (e) { candleNote = "5m feed error: " + String(e && e.message || e).slice(0, 70); }
+
+        const bt15 = poolBt(m, "15m"), bt1h = poolBt(m, "1h");
+        const pat15 = state.pats.filter(p => p.sym === m.s && p.tf === "15m").length;
+        const pat1h = state.pats.filter(p => p.sym === m.s && p.tf === "1h").length;
+        const priceReady = !!state.prices[m.s];
+        const trend = h1 > 0 ? 1 : h1 < 0 ? -1 : 0;
+        const aligned = !!trend && m15 === trend;
+        const sameWay = trigger && m5 === trend;
+        const direction = trend > 0 ? "LONG bias" : trend < 0 ? "SHORT bias" : "NO CLEAR 1H BIAS";
+        const status = !priceReady ? "DATA WAIT" : !trend ? "WAIT · 1H neutral" : !aligned ? "WAIT · 15m not aligned" : !sameWay ? "WATCH · waiting 5m entry" : "WATCH · 5m trigger aligned";
+        const tone = sameWay && aligned ? "var(--up)" : aligned ? "var(--warn)" : "var(--muted)";
+        const fmtBt = b => b ? `${b.L.n}/${BT_MIN_N} long · ${b.S.n}/${BT_MIN_N} short samples` : "Backtest not ready";
+        const backtest = [fmtBt(bt15), fmtBt(bt1h)].join("<br>");
+        const blockers = [];
+        if (!priceReady) blockers.push("Live price unavailable");
+        if (!trend) blockers.push("1h EMA trend is neutral or not loaded");
+        else if (!aligned) blockers.push("15m trend does not agree with 1h");
+        if (trend && aligned && !sameWay) blockers.push(candleNote);
+        if (!bt15 || Math.min(bt15.L.n, bt15.S.n) < BT_MIN_N) blockers.push("15m backtest still warming up (10 samples required per side)");
+        if (!bt1h || Math.min(bt1h.L.n, bt1h.S.n) < BT_MIN_N) blockers.push("1h backtest still warming up (10 samples required per side)");
+        if (!pat15 && !pat1h) blockers.push("No confirmed 15m/1h candle pattern on recent closed candles");
+        const pill = (name, ok, text) => `<span class="tag" style="display:inline-block;margin:2px;border-color:${ok ? "var(--up)" : "var(--line)"};color:${ok ? "var(--up)" : "var(--muted)"}">${name}: ${text}</span>`;
+        return `<div class="cal-item" style="display:block;padding:12px">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(m.n)}</b><b style="color:${tone}">${status}</b></div>
+          <div style="margin:8px 0">${pill("Price",priceReady,priceReady ? "LIVE" : "MISSING")} ${pill("1H",!!h1,h1 > 0 ? "BULL" : h1 < 0 ? "BEAR" : "NEUTRAL")} ${pill("15M",!!m15,m15 > 0 ? "BULL" : m15 < 0 ? "BEAR" : "NEUTRAL")} ${pill("5M",trigger,candleNote)}</div>
+          <div class="cal-m" style="line-height:1.7"><b>Backtest:</b> ${backtest}<br><b>Confirmed patterns:</b> 15m ${pat15} · 1h ${pat1h}<br><b>Why no signal:</b> ${blockers.length ? blockers.map(esc).join(" · ") : "Trend and entry watch align; full signal gates still need to pass."}</div>
+        </div>`;
+      }));
+      box.innerHTML = cards.join("");
+      if (stamp) stamp.textContent = "Updated " + new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"});
+    } catch (e) {
+      box.innerHTML = `<div class="idle"><i></i>Diagnostics unavailable: ${esc(String(e && e.message || e))}</div>`;
+    } finally { diagBusy = false; }
   }
 
   /* USD to INR */
@@ -3838,6 +3915,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   refreshFxRate();
   refreshMTFAndATR();
+  refreshSignalDiagnostics();
+  setInterval(refreshSignalDiagnostics, 60 * 1000);
   refreshCal(); // load calendar immediately on open
   // backtest is heavy — run once after a delay, not every boot burst
   setTimeout(() => { try { runBacktest(); } catch {} }, 12000);
