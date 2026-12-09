@@ -15,7 +15,7 @@
 <link rel="dns-prefetch" href="https://stream.binance.com">
 <link rel="dns-prefetch" href="https://stream.bybit.com">
 <link rel="dns-prefetch" href="https://cryptocurrency.cv">
-<title>Trade Signals Pro · Fast News + Live Prices</title>
+<title>Trade Signals Pro · Accuracy + Performance Edition</title>
 <style>
 /* ==========================================================================
    DESIGN TOKENS & ADAPTIVE THEME PALETTE
@@ -601,7 +601,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     <div id="diag-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:12px">
       <div class="idle"><i></i>Loading 1h, 15m and 5m checks…</div>
     </div>
-    <div class="mu" style="font-size:11px;margin-top:10px">Diagnostics explain what is missing; WATCH is not an entry signal. A trade signal still requires the existing confirmation, backtest and risk filters.</div>
+    <div class="mu" style="font-size:11px;margin-top:10px">Pipeline: 4H+1H trend → 15M setup → closed 5M entry. Diagnostics explain blockers; final signals also require backtest and risk filters.</div>
   </div>
 
   <!-- OVERVIEW: next 3 upcoming meetings (only on Overview tab) -->
@@ -906,6 +906,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     sparks: {},        // sym -> [number...]
     atrCache: {},      // sym -> number (1H ATR)
     atr15Cache: {},    // sym -> number (15m ATR)
+    entry5Cache: {},   // sym -> latest CLOSED 5m entry trigger and timestamp
     mtf: {},           // sym -> { "15m": dir, "1h": dir, "4h": dir, "1d": dir, adx1h: number, vwap1h: number }
     bt: {},            // sym|tf -> backtest stats
     news: [],
@@ -987,7 +988,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   });
 
   /* ==========================================================================
-     AUDIO SIREN, WAKE LOCK & NOTIFICATIONS
+     AUDIO SIREN & NOTIFICATIONS
      ========================================================================== */
   let actx = null, sirenNodes = [], titleTimer = null, swReg = null;
   const BASE_TITLE = document.title;
@@ -999,7 +1000,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     else { el.textContent = "Tap to enable sound"; el.className = ""; }
   }
   function unlockAudio() {
-    if (soundReady()) { keepAwake(); return; }
+    if (soundReady()) return;
     try {
       if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
       const done = () => {
@@ -1011,22 +1012,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       };
       if (actx.state !== "running") actx.resume().then(done).catch(updateSoundChip); else done();
     } catch { updateSoundChip(); }
-    keepAwake();
   }
   ["pointerdown", "touchend", "keydown", "click"].forEach(ev => addEventListener(ev, unlockAudio, { passive: true }));
-
-  let wake = null;
-  async function keepAwake() {
-    try {
-      if ("wakeLock" in navigator && !document.hidden) {
-        if (wake) { try { await wake.release(); } catch {} wake = null; }
-        wake = await navigator.wakeLock.request("screen");
-        wake.addEventListener("release", () => { wake = null; });
-      }
-    } catch {}
-  }
-  // Re-acquire wake lock periodically while page is visible
-  setInterval(() => { if (!document.hidden) keepAwake(); }, 25000);
 
   /* ===== 32-second dual-tone siren (sawtooth + square) ===== */
   let sirenTimer = 0, sirenLoop = 0;
@@ -1253,10 +1240,30 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
      NO TRADE when: unverified, price moves against the news, already priced in, no clear structure, poor R:R.
      Derivatives context (Binance futures funding + open interest) adjusts the score. */
   const NEWS_TRADE_AGE = 2 * 3600e3;
-  const CREDIBLE = /coindesk|cointelegraph|bitcoin magazine|bitcoinmagazine|decrypt|federal reserve|federalreserve|binance|cnbc|forexlive|reuters|bloomberg|theblock|the block|coinbase|wsj|ft\.com|cryptocurrency\.cv|sec\.gov/i;
+  const CREDIBLE = /coindesk|cointelegraph|bitcoin magazine|bitcoinmagazine|decrypt|federal reserve|federalreserve|binance|cnbc|forexlive|reuters|bloomberg|theblock|the block|coinbase|wsj|ft\.com|sec\.gov/i;
   const PRIMARY_OFFICIAL = /federal.?reserve|sec(\.gov)?|binance|coinbase/i;
+  function publisherKey(name) {
+    const x = String(name || "").toLowerCase().replace(/^\s*(news:|rss:|feed:)\s*/, "").trim();
+    if (!x || /cryptocurrency\.cv|cryptocompare|google news|gdelt/.test(x)) return "";
+    if (/coindesk/.test(x)) return "coindesk";
+    if (/cointelegraph/.test(x)) return "cointelegraph";
+    if (/bitcoin.?magazine/.test(x)) return "bitcoin magazine";
+    if (/decrypt/.test(x)) return "decrypt";
+    if (/federal.?reserve/.test(x)) return "federal reserve";
+    if (/\bsec(\.gov)?\b/.test(x)) return "sec";
+    if (/binance/.test(x)) return "binance";
+    if (/coinbase/.test(x)) return "coinbase";
+    if (/cnbc/.test(x)) return "cnbc";
+    if (/forexlive/.test(x)) return "forexlive";
+    if (/reuters/.test(x)) return "reuters";
+    if (/bloomberg/.test(x)) return "bloomberg";
+    if (/the ?block/.test(x)) return "the block";
+    if (/\bwsj\b|wall street journal/.test(x)) return "wsj";
+    if (/ft\.com|financial times/.test(x)) return "financial times";
+    return CREDIBLE.test(x) ? x.replace(/^www\./, "").replace(/\.com$|\.org$|\.gov$/g, "") : "";
+  }
   function credibleSourceList(i) {
-    return Array.from(new Set([...(i.sources || []), i.sourceName].filter(Boolean))).filter(x => CREDIBLE.test(x));
+    return Array.from(new Set([...(i.sources || []), i.sourceName].map(publisherKey).filter(Boolean)));
   }
 
   const derivCache = {};
@@ -1286,7 +1293,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     const cs = await loadCandles(sym, "15m", 120), closed = cs.slice(0, -1);
     if (closed.length < 60) { out.fails.push("not enough candle data"); return out; }
     const ind = indicators(closed), n = closed.length - 1;
-    const live = state.prices[sym], px = live ? live.px : cs[cs.length - 1].close;
+    const live = state.prices[sym];
+    if (!live || Date.now() - live.ts > 30000) { out.fails.push("live price stale / unavailable"); return out; }
+    const px = live.px;
     const atr15 = ind.atr[n];
     if (!(atr15 > 0)) { out.fails.push("ATR unavailable"); return out; }
     const atr1h = state.atrCache[sym] || atr15 * 2;
@@ -1295,7 +1304,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
     // Does price confirm the news? (moving against it = no trade, already ran too far = priced in)
     const k = cs.find(c => c.time * 1000 <= ts && ts < (c.time + 900) * 1000);
-    if (k) {
+    if (!k) out.fails.push("event-time candle unavailable");
+    else {
       const react = d * (px - k.open) / atr1h;
       if (react < -0.5) out.fails.push("price moving against the news");
       else if (react > 2.0) out.fails.push("already priced in");
@@ -1359,6 +1369,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       let pc = null;
       try { pc = await priceConfirm(m, side, i.ts); } catch {}
       if (!pc) { setGate(i, "NO TRADE", "no price data"); return null; }
+      const targetTrend = state.mtf[m.s] || {};
+      if (targetTrend["1h"] === -d && targetTrend["4h"] === -d)
+        pc.fails.push(m.n + " 1H+4H trend is against the trade");
       if (t.page === "crypto") {                                   // overall market direction (BTC trend)
         const b = state.mtf.BTCUSDT || {};
         if (b["1h"] === -d && b["4h"] === -d) pc.fails.push("BTC 1H+4H trend is against the trade");
@@ -1652,8 +1665,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const titleHtml = n.link
         ? `<a class="cal-t" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} ↗</a>`
         : `<div class="cal-t">${esc(n.title)}</div>`;
-      const sourceCount = Array.from(new Set([...(n.sources || []), n.sourceName].filter(Boolean))).length;
-      const metaParts = [n.ts ? ago(n.ts) : "Live", sourceCount > 1 ? `${sourceCount} sources` : "", ...(n.tags || [])].filter(Boolean);
+      const sourceCount = credibleSourceList(n).length;
+      const metaParts = [n.ts ? ago(n.ts) : "Live", sourceCount ? `${sourceCount} verified publisher${sourceCount === 1 ? "" : "s"}` : "source unverified", ...(n.tags || [])].filter(Boolean);
       const g = state.gate && state.gate[n.id];
       return `<div class="cal-item">
         <div style="min-width:0">
@@ -1837,7 +1850,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     return { res: "open", r: 0, e, sl, tp };
   }
   async function scanSymbolPatterns(sym, tf) {
-    if (tf !== "15m" && tf !== "1h") return [];
+    if (tf !== "15m") return [];
     const m = ALL.find(x => x.s === sym);
     if (!m) return [];
     try {
@@ -1895,7 +1908,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     busyPat = true;
     try {
       const jobs = [];
-      ALL.forEach(m => ["15m", "1h"].forEach(tf => jobs.push(scanSymbolPatterns(m.s, tf))));
+      // 15m is the sole pattern/setup timeframe; 1h is trend confirmation only.
+      ALL.forEach(m => jobs.push(scanSymbolPatterns(m.s, "15m")));
       await Promise.all(jobs);
     } finally { busyPat = false; }
     bootDirty = true; evaluate();
@@ -2294,9 +2308,15 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     // News/calendar: never hard-blocked by HTF/flow (event-driven)
     let passFilter = true;
     if (isPattern) {
-      if (!(h1Aligned || h4Aligned) && !flowAligned) passFilter = false;
-      if (htfOpposed && !flowAligned) passFilter = false;
+      // Three-stage architecture: 4H+1H direction, 15M setup, closed 5M entry trigger.
+      const entry5 = state.entry5Cache[m.s];
+      const entry5Fresh = !!(entry5 && Date.now() - entry5.ts <= 6 * 60 * 1000);
+      const entry5Aligned = entry5Fresh && entry5.dir === d;
+      const trendAligned = h1Aligned && h4Aligned;
+      if (!trendAligned || htfOpposed) passFilter = false;
+      if (!entry5Aligned) passFilter = false;
       if (n.score < 60) passFilter = false;
+      if (entry5Aligned) confTags.push("5M entry ✓");
     }
     if (isNewsLike) {
       // Drop weak / conflicting news for accuracy
@@ -2367,9 +2387,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (top && top.side !== "U") {
       const link = top.link ? `<a class="ln" href="${esc(top.link)}" target="_blank" rel="noopener noreferrer">Read verified source ↗</a>` : "";
       live.style.display = "block";
-      live.innerHTML = `<div class="lv"><span class="dot"></span>High-Accuracy Signal Verified</div>
+      live.innerHTML = `<div class="lv"><span class="dot"></span>News-Confirmed Setup</div>
         <div class="ttl">${esc(top.title)}</div>
-        <div class="mu" style="font-size:12.5px">Confidence ${top.score}/99 · ${top.side === "L" ? "LONG" : "SHORT"} · ${ago(top.ts)}${(top.confluence || []).length ? " · " + top.confluence.join(" · ") : ""}</div>${link}`;
+        <div class="mu" style="font-size:12.5px">Setup score ${top.score}/99 (not win probability) · ${top.side === "L" ? "LONG" : "SHORT"} · ${ago(top.ts)}${(top.confluence || []).length ? " · " + top.confluence.join(" · ") : ""}</div>${link}`;
     } else live.style.display = "none";
   }
 
@@ -2418,7 +2438,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       return `<article class="sig ${n.side}${hot ? " hot" : ""}${fresh ? " fresh" : ""}">
         <div class="sig-side">${n.side === "L" ? "▲ " : "▼ "}${lab}</div>
         <div>${t}<div class="sig-meta">${badge}<span>${ago(n.ts)}</span>${n.note ? `<span class="tag">${esc(n.note)}</span>` : ""}${confHtml}</div></div>
-        <div class="sig-score"><b>${n.score}</b><i><u style="width:${n.score}%"></u></i></div>
+        <div class="sig-score" title="Rule-based setup score, not a win probability"><b>${n.score}</b><i><u style="width:${n.score}%"></u></i></div>
         ${lvlHtml(n)}
       </article>`;
     }).join("");
@@ -2576,7 +2596,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       return `<article class="sig ${n.side}${hot ? " hot" : ""}" style="cursor:pointer" data-ov-sig="1">
         <div class="sig-side">${n.side === "L" ? "▲ " : "▼ "}${lab}</div>
         <div>${title}<div class="sig-meta">${badge}<span>${ago(n.ts)}</span>${n.note ? `<span class="tag">${esc(n.note)}</span>` : ""}</div></div>
-        <div class="sig-score"><b>${n.score}</b><i><u style="width:${n.score}%"></u></i></div>
+        <div class="sig-score" title="Rule-based setup score, not a win probability"><b>${n.score}</b><i><u style="width:${n.score}%"></u></i></div>
       </article>`;
     }).join("");
   }
@@ -3575,8 +3595,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const d = m.data;
       if (m.topic.startsWith("publicTrade.")) {
         (Array.isArray(d) ? d : []).forEach(t => {
-          const px = +t.p, q = +t.v;
-          addFlow(t.s, px * q, t.S === "Buy", t.T);
+          const px = +t.p;
+          // Bybit is a price fallback only. Keep order-flow calculations on Binance alone
+          // so the same market pressure is not double-counted across venues.
           // Binance is the main price source; Bybit only fills in if Binance has no live price for that coin
           const cur = state.prices[t.s];
           if (!binWsOk || !cur || Date.now() - cur.ts > 4000 || cur.src === "Bybit WS") setPrice(t.s, px, null, "Bybit WS");
@@ -3614,6 +3635,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     let okAny = false;
     try {
       await Promise.all(SYMS.map(async sym => {
+        const live = state.prices[sym];
+        if (live && /WS/.test(live.src || "") && Date.now() - live.ts < 30000) { okAny = true; return; }
         const [b, y] = await Promise.allSettled([
           fetchT(`https://api.binance.com/api/v3/ticker/24hr?symbol=${sym}`, 5000).then(r => r.json()),
           fetchT(`https://api.bybit.com/v5/market/tickers?category=spot&symbol=${sym}`, 5000).then(r => r.json())
@@ -3687,8 +3710,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }).join("");
   }
 
-  /* Live setup diagnostics: 1H bias -> 15m alignment -> 5m trigger.
-     This is a transparent WATCH panel, not a shortcut around the verified signal gates. */
+  /* Live setup diagnostics: 4H+1H trend -> 15M setup -> closed 5M entry trigger. */
   let diagBusy = false;
   async function refreshSignalDiagnostics() {
     if (diagBusy) return;
@@ -3696,9 +3718,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     const box = $("diag-grid"), stamp = $("diag-updated");
     if (!box) { diagBusy = false; return; }
     try {
-      const cards = await Promise.all(MARKETS.crypto.map(async m => {
+      const cards = await Promise.all(ALL.map(async m => {
         const st = state.mtf[m.s] || {};
-        const h1 = st["1h"] || 0, m15 = st["15m"] || 0;
+        const h4 = st["4h"] || 0, h1 = st["1h"] || 0, m15 = st["15m"] || 0;
         let m5 = 0, trigger = false, candleNote = "5m data loading", candleCount = 0;
         try {
           const raw = await loadCandles(m.s, "5m", 80);
@@ -3714,34 +3736,35 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
             m5 = bull ? 1 : bear ? -1 : 0;
             trigger = !!m5;
             candleNote = trigger ? (m5 > 0 ? "Bullish 5m trigger" : "Bearish 5m trigger") : "Waiting for 5m break / rejection";
+            state.entry5Cache[m.s] = { dir: trigger ? m5 : 0, ts: Date.now(), candleTime: last.time };
           } else candleNote = `Insufficient 5m candles (${candleCount}/30)`;
         } catch (e) { candleNote = "5m feed error: " + String(e && e.message || e).slice(0, 70); }
 
         const bt15 = poolBt(m, "15m"), bt1h = poolBt(m, "1h");
         const pat15 = state.pats.filter(p => p.sym === m.s && p.tf === "15m").length;
-        const pat1h = state.pats.filter(p => p.sym === m.s && p.tf === "1h").length;
         const priceReady = !!state.prices[m.s];
-        const trend = h1 > 0 ? 1 : h1 < 0 ? -1 : 0;
+        const trend = h1 > 0 && h4 > 0 ? 1 : h1 < 0 && h4 < 0 ? -1 : 0;
         const aligned = !!trend && m15 === trend;
         const sameWay = trigger && m5 === trend;
-        const direction = trend > 0 ? "LONG bias" : trend < 0 ? "SHORT bias" : "NO CLEAR 1H BIAS";
-        const status = !priceReady ? "DATA WAIT" : !trend ? "WAIT · 1H neutral" : !aligned ? "WAIT · 15m not aligned" : !sameWay ? "WATCH · waiting 5m entry" : "WATCH · 5m trigger aligned";
+        const direction = trend > 0 ? "LONG bias" : trend < 0 ? "SHORT bias" : "NO CLEAR 4H+1H BIAS";
+        const status = !priceReady ? "DATA WAIT" : !h4 || !h1 ? "WAIT · trend data missing" : !trend ? "WAIT · 4H/1H disagree" : !aligned ? "WAIT · 15m setup not aligned" : !sameWay ? "WATCH · waiting 5m entry" : "WATCH · entry trigger aligned";
         const tone = sameWay && aligned ? "var(--up)" : aligned ? "var(--warn)" : "var(--muted)";
         const fmtBt = b => b ? `${b.L.n}/${BT_MIN_N} long · ${b.S.n}/${BT_MIN_N} short samples` : "Backtest not ready";
         const backtest = [fmtBt(bt15), fmtBt(bt1h)].join("<br>");
         const blockers = [];
         if (!priceReady) blockers.push("Live price unavailable");
-        if (!trend) blockers.push("1h EMA trend is neutral or not loaded");
-        else if (!aligned) blockers.push("15m trend does not agree with 1h");
+        if (!h4 || !h1) blockers.push("4H/1H trend data missing");
+        else if (!trend) blockers.push("4H and 1H trend disagree");
+        else if (!aligned) blockers.push("15m direction does not agree with 4H+1H");
         if (trend && aligned && !sameWay) blockers.push(candleNote);
         if (!bt15 || Math.min(bt15.L.n, bt15.S.n) < BT_MIN_N) blockers.push("15m backtest still warming up (10 samples required per side)");
         if (!bt1h || Math.min(bt1h.L.n, bt1h.S.n) < BT_MIN_N) blockers.push("1h backtest still warming up (10 samples required per side)");
-        if (!pat15 && !pat1h) blockers.push("No confirmed 15m/1h candle pattern on recent closed candles");
+        if (!pat15) blockers.push("No confirmed 15m pattern on recent closed candles");
         const pill = (name, ok, text) => `<span class="tag" style="display:inline-block;margin:2px;border-color:${ok ? "var(--up)" : "var(--line)"};color:${ok ? "var(--up)" : "var(--muted)"}">${name}: ${text}</span>`;
         return `<div class="cal-item" style="display:block;padding:12px">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(m.n)}</b><b style="color:${tone}">${status}</b></div>
-          <div style="margin:8px 0">${pill("Price",priceReady,priceReady ? "LIVE" : "MISSING")} ${pill("1H",!!h1,h1 > 0 ? "BULL" : h1 < 0 ? "BEAR" : "NEUTRAL")} ${pill("15M",!!m15,m15 > 0 ? "BULL" : m15 < 0 ? "BEAR" : "NEUTRAL")} ${pill("5M",trigger,candleNote)}</div>
-          <div class="cal-m" style="line-height:1.7"><b>Backtest:</b> ${backtest}<br><b>Confirmed patterns:</b> 15m ${pat15} · 1h ${pat1h}<br><b>Why no signal:</b> ${blockers.length ? blockers.map(esc).join(" · ") : "Trend and entry watch align; full signal gates still need to pass."}</div>
+          <div style="margin:8px 0">${pill("Price",priceReady,priceReady ? "LIVE" : "MISSING")} ${pill("4H",!!h4,h4 > 0 ? "BULL" : h4 < 0 ? "BEAR" : "NEUTRAL")} ${pill("1H",!!h1,h1 > 0 ? "BULL" : h1 < 0 ? "BEAR" : "NEUTRAL")} ${pill("15M",!!m15,m15 > 0 ? "BULL" : m15 < 0 ? "BEAR" : "NEUTRAL")} ${pill("5M",trigger,candleNote)}</div>
+          <div class="cal-m" style="line-height:1.7"><b>Backtest:</b> ${backtest}<br><b>Confirmed 15m setups:</b> ${pat15}<br><b>Why no signal:</b> ${blockers.length ? blockers.map(esc).join(" · ") : "Trend and entry watch align; full signal gates still need to pass."}</div>
         </div>`;
       }));
       box.innerHTML = cards.join("");
@@ -3837,8 +3860,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   const last = { px: 0, news: 0, pat: 0, cal: 0, mtf: 0, flow: 0 };
   function tick() {
     const now = Date.now(), hidden = document.hidden;
-    const bothWsLive = binWsOk && bybWsOk;
-    const pxInterval = bothWsLive ? 45000 : (hidden ? 20000 : 8000); // lighter REST backup when WS is healthy
+    const anyWsLive = binWsOk || bybWsOk;
+    const pxInterval = anyWsLive ? (hidden ? 60000 : 45000) : (hidden ? 30000 : 10000); // REST only as a fallback; WS handles live ticks
     if (now - last.px > pxInterval) { last.px = now; refreshPxREST(); }
     if (now - last.news > NEWS_POLL_MS) { last.news = now; refreshNews(); }
     if (now - last.pat > 90000) { last.pat = now; scanPatterns(); }      // lighter
@@ -3878,7 +3901,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       if (actx && actx.state === "suspended") actx.resume().then(updateSoundChip).catch(() => {});
-      keepAwake();
       last.px = 0;
       NEWS_NAMES.forEach((_, i) => { newsAt[i] = 0; });
       last.news = 0;
@@ -3888,11 +3910,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       checkAlerts();
       connectBinanceWS();
       connectBybitWS();
-      startKeepAliveAudio();
       refreshNews(true);
     } else {
-      // Background mode: keep sockets + worker clock + silent audio so signals still lock
-      startKeepAliveAudio();
+      // Background mode: keep WebSockets connected; browser throttling saves battery.
       connectBinanceWS();
       connectBybitWS();
       saveBoot();
@@ -3968,31 +3988,16 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     tick();
     refreshNews(true);
   });
-  /* Background-proof clock: a Web Worker keeps ticking when the tab is hidden (normal timers get slowed to once a minute) */
-  (function startClock() {
-    try {
-      const w = new Worker(URL.createObjectURL(new Blob(["setInterval(function(){postMessage(1)},1000)"], { type: "text/javascript" })));
-      w.onmessage = () => tick();
-    } catch { setInterval(tick, 1000); }
-  })();
-  /* Keep-alive: a held Web Lock and a silent sound ask the browser not to freeze the tab */
-  try { if (navigator.locks) navigator.locks.request("ts-keepalive", () => new Promise(() => {})); } catch {}
-  let keepCtx = null;
-  function startKeepAliveAudio() {
-    try {
-      if (keepCtx) { if (keepCtx.state === "suspended") keepCtx.resume(); return; }
-      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-      keepCtx = new AC();
-      const o = keepCtx.createOscillator(), g = keepCtx.createGain();
-      g.gain.value = 0.0005; o.frequency.value = 30; o.connect(g); g.connect(keepCtx.destination); o.start();
-    } catch {}
-  }
-  addEventListener("click", startKeepAliveAudio, { once: true });
+  /* Lightweight scheduler: run frequently only while visible; WebSockets still receive live ticks in background. */
+  setInterval(() => { if (!document.hidden) tick(); }, 1000);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { SYMS.forEach(s => dirty.add(s)); flushPrices(); renderMTF(); NEWS_NAMES.forEach((n, i) => { newsAt[i] = 0; }); catchUpFromServer(true); }
-    else startKeepAliveAudio();
+    if (!document.hidden) {
+      SYMS.forEach(s => dirty.add(s)); flushPrices(); renderMTF();
+      NEWS_NAMES.forEach((n, i) => { newsAt[i] = 0; });
+      catchUpFromServer(true); tick();
+    }
   });
-  setInterval(renderSigs, 30000);
+  setInterval(() => { if (!document.hidden) renderSigs(); }, 30000);
 })();
 
 </script>
