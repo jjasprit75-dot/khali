@@ -15,7 +15,7 @@
 <link rel="dns-prefetch" href="https://stream.binance.com">
 <link rel="dns-prefetch" href="https://stream.bybit.com">
 <link rel="dns-prefetch" href="https://cryptocurrency.cv">
-<title>Trade Signals Pro · Final · Hande Shubam</title>
+<title>Trade Signals Pro · Fast News + Live Prices</title>
 <style>
 /* ==========================================================================
    DESIGN TOKENS & ADAPTIVE THEME PALETTE
@@ -145,7 +145,6 @@ a{color:inherit;text-decoration:none}
 .tabs{display:none!important}
 html.focus #bnav{display:none!important}
 body.tab-overview .pane{display:none!important}
-body:not(.tab-overview) .cards,
 body:not(.tab-overview) .mtf-grid,
 body:not(.tab-overview) .bias,
 body:not(.tab-overview) #flow,
@@ -701,6 +700,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         <label><input type="checkbox" id="chk-lvl" checked> Trade Levels</label>
       </div>
       <div class="ind-badges" id="ind-badges">
+        <span class="ind-pill mu" id="chart-live-quote">BTC — · —</span>
         <span class="ind-pill mu">RSI(14): —</span>
         <span class="ind-pill mu">ATR(14): —</span>
         <span class="ind-pill mu">ADX(14): —</span>
@@ -1163,7 +1163,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (/\b(gold|xaut|xau|bullion|paxg|tether.?gold)\b/i.test(title)) cat = "gold";
     const t = ts && isFinite(ts) && ts > 1e11 ? ts : (ts && isFinite(ts) && ts > 1e9 ? ts * 1000 : 0);
     if (!t) return null;   // no real timestamp = cannot judge freshness (old headlines were being re-stamped as "new")
-    return { id: "n|" + title.toLowerCase().slice(0, 70), title, link: safeUrl(link), cat, ts: t, sourceName: (sourceName && typeof sourceName === "object") ? String(sourceName.name || sourceName.title || "") : String(sourceName || ""), ...score(title) };
+    const src = (sourceName && typeof sourceName === "object") ? String(sourceName.name || sourceName.title || "") : String(sourceName || "");
+    return { id: "n|" + title.toLowerCase().slice(0, 70), title, link: safeUrl(link), cat, ts: t, sourceName: src, sources: src ? [src] : [], ...score(title) };
   }
 
   const CRYPTOPANIC_KEY = ""; // optional: paste a free key from cryptopanic.com to switch on that source
@@ -1253,6 +1254,10 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
      Derivatives context (Binance futures funding + open interest) adjusts the score. */
   const NEWS_TRADE_AGE = 2 * 3600e3;
   const CREDIBLE = /coindesk|cointelegraph|bitcoin magazine|bitcoinmagazine|decrypt|federal reserve|federalreserve|binance|cnbc|forexlive|reuters|bloomberg|theblock|the block|coinbase|wsj|ft\.com|cryptocurrency\.cv|sec\.gov/i;
+  const PRIMARY_OFFICIAL = /federal.?reserve|sec(\.gov)?|binance|coinbase/i;
+  function credibleSourceList(i) {
+    return Array.from(new Set([...(i.sources || []), i.sourceName].filter(Boolean))).filter(x => CREDIBLE.test(x));
+  }
 
   const derivCache = {};
   async function getDeriv(sym) {
@@ -1338,15 +1343,18 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const tg = targetsFor(i);
       if (!tg.length) return;
       if (RUMOR.test(i.title)) { setGate(i, "NO TRADE", "rumor / unverified"); return; }
-      if (!(i.confirmed || CREDIBLE.test(i.sourceName || ""))) { setGate(i, "NO TRADE", "source not credible"); return; }
+      const credible = credibleSourceList(i);
+      const primary = credible.some(x => PRIMARY_OFFICIAL.test(x));
+      if (!(i.confirmed || credible.length)) { setGate(i, "NO TRADE", "source not credible"); return; }
+      if (!primary && credible.length < 2) { setGate(i, "NO TRADE", "awaiting independent source confirmation"); return; }
       const strong = Math.abs(i.raw || 0) >= 1.5 || (i.confirmed && (i.score || 0) >= 72) || (i.sudden && (i.score || 0) >= 70);
       if (!strong) { setGate(i, "NO TRADE", "weak catalyst"); return; }
-      tg.forEach(t => cand.push({ i, t }));
+      tg.forEach(t => cand.push({ i, t, corroborated: credible.length >= 2 || primary }));
     });
     cand.sort((a, b) => (b.i.score || 0) - (a.i.score || 0) || Math.abs(b.i.raw || 0) - Math.abs(a.i.raw || 0));
     cand.length = Math.min(cand.length, 14);
 
-    const out = await Promise.all(cand.map(async ({ i, t }) => {
+    const out = await Promise.all(cand.map(async ({ i, t, corroborated }) => {
       const m = t.mkt, side = t.side, d = side === "L" ? 1 : -1;
       let pc = null;
       try { pc = await priceConfirm(m, side, i.ts); } catch {}
@@ -1367,8 +1375,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         if (dv.oiChg > 0) { adjD += 3; dn.push("OI rising"); } else { adjD -= 2; dn.push("OI falling (weak move)"); }
       }
       const isSudden = !!(i.sudden || (i.tags && i.tags.includes("Breaking")));
-      const score = Math.round(clamp(58 + Math.min(14, Math.abs(i.raw || 0) * 3) + (i.confirmed ? 5 : 0) + (isSudden ? 4 : 0) + pc.bonus + adjD, 55, 95));
-      setGate(i, side === "L" ? "LONG" : "SHORT", pc.checks.length + "/4 price checks");
+      const score = Math.round(clamp(58 + Math.min(14, Math.abs(i.raw || 0) * 3) + (i.confirmed ? 5 : 0) + (isSudden ? 4 : 0) + (corroborated ? 4 : 0) + pc.bonus + adjD, 55, 95));
+      setGate(i, side === "L" ? "LONG" : "SHORT", pc.checks.length + "/4 price checks · " + credibleSourceList(i).length + " credible source(s)");
       return {
         ...i,
         id: i.id + "|" + t.page,
@@ -1450,9 +1458,20 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     const fresh = items.filter(i => i && !seen.has(i.id));
     if (fresh.length) newsDirty = true;
     const merged = [...items, ...(state.rawNews || [])];
-    const s2 = new Set();
-    const deduped = merged.filter(i => i && !s2.has(i.id) && s2.add(i.id));
-    deduped.sort((a, b) => (b.ts || 0) - (a.ts || 0) || b.score - a.score);
+    const byId = new Map();
+    merged.forEach(i => {
+      if (!i || !i.id) return;
+      const prior = byId.get(i.id);
+      if (!prior) byId.set(i.id, { ...i, sources: Array.from(new Set([...(i.sources || []), i.sourceName].filter(Boolean))) });
+      else {
+        prior.sources = Array.from(new Set([...(prior.sources || []), ...(i.sources || []), i.sourceName].filter(Boolean)));
+        if (!prior.link && i.link) prior.link = i.link;
+        if ((i.ts || 0) > (prior.ts || 0)) prior.ts = i.ts;
+        prior.score = Math.max(prior.score || 0, i.score || 0);
+        prior.confirmed = !!(prior.confirmed || i.confirmed);
+      }
+    });
+    const deduped = Array.from(byId.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0) || b.score - a.score);
     state.rawNews = deduped.slice(0, 120);
     if (fresh.length) { scheduleNewsPaint(); checkNewsAlerts(fresh); }
   }
@@ -1602,6 +1621,12 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     notify(`Live Crypto News (${sideTxt} · ${top.score})`, top.title, true, "ts-news-" + top.id);
   }
 
+  function newsPriceHtml(n) {
+    return targetsFor(n).slice(0, 2).map(t => {
+      const p = state.prices[t.mkt.s], dec = p && p.px >= 100 ? 2 : 4;
+      return `<span class="ind-pill ${p && p.chg > 0 ? "up" : p && p.chg < 0 ? "down" : "mu"}">${esc(t.mkt.n)} ${p ? fmt(p.px, dec) + " · " + fmtP(p.chg) : "price loading"}</span>`;
+    }).join("");
+  }
   function renderNewsFeed() {
     const box = $("news-feed");
     if (!box) return;
@@ -1627,7 +1652,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const titleHtml = n.link
         ? `<a class="cal-t" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} ↗</a>`
         : `<div class="cal-t">${esc(n.title)}</div>`;
-      const metaParts = [n.ts ? ago(n.ts) : "Live", ...(n.tags || [])].filter(Boolean);
+      const sourceCount = Array.from(new Set([...(n.sources || []), n.sourceName].filter(Boolean))).length;
+      const metaParts = [n.ts ? ago(n.ts) : "Live", sourceCount > 1 ? `${sourceCount} sources` : "", ...(n.tags || [])].filter(Boolean);
       const g = state.gate && state.gate[n.id];
       return `<div class="cal-item">
         <div style="min-width:0">
@@ -1637,6 +1663,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         <div class="badges">
           ${isBreaking ? '<span class="soon">NEW</span>' : ""}
           <span class="impact ${biasClass}">${biasLabel} · ${n.score}</span>
+          ${newsPriceHtml(n)}
         </div>
       </div>`;
     }).join("");
@@ -1976,6 +2003,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   async function drawChart() {
     const token = ++drawToken, sym = state.sym, tf = state.tf;
+    const qp = state.prices[sym], q = $("chart-live-quote");
+    if (q) { q.textContent = `${sym.replace("USDT", "")} ${qp ? fmt(qp.px, qp.px >= 100 ? 2 : 4) + " · " + fmtP(qp.chg) : "price loading"}`; q.className = "ind-pill " + (qp && qp.chg > 0 ? "up" : qp && qp.chg < 0 ? "down" : "mu"); }
     $("cmeta").innerHTML = "<span>Loading chart…</span>";
     try {
       const data = await loadCandles(sym, tf, 300);
@@ -3449,6 +3478,10 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     $("dot-" + sym).style.left = (span > 0 ? clamp((p.px - p.low) / span * 100, 0, 100) : 50) + "%";
     $("vol-" + sym).textContent = "24h vol " + (p.vol ? usd(p.vol) : "—");
     drawSpark(sym);
+    if (sym === state.sym) {
+      const q = $("chart-live-quote");
+      if (q) { q.textContent = `${sym.replace("USDT", "")} ${fmt(p.px, dec)} · ${fmtP(p.chg)}`; q.className = "ind-pill " + (p.chg > 0 ? "up" : p.chg < 0 ? "down" : "mu"); }
+    }
   }
   function drawSpark(sym) {
     const cv = $("sp-" + sym), data = state.sparks[sym];
@@ -3801,7 +3834,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   /* ==========================================================================
      HIGH-SPEED SCHEDULER & TELEMETRY LOOP
      ========================================================================== */
-  const last = { px: 0, news: 0, pat: 0, cal: 0, mtf: 0 };
+  const last = { px: 0, news: 0, pat: 0, cal: 0, mtf: 0, flow: 0 };
   function tick() {
     const now = Date.now(), hidden = document.hidden;
     const bothWsLive = binWsOk && bybWsOk;
@@ -3816,7 +3849,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     $("rt-stat").textContent = `${state.lastProcMs.toFixed(1)}ms · ${state.ticksThisSec}/s`;
     state.ticksThisSec = 0;
 
-    renderFlow();
+    if (now - last.flow >= 3000) { last.flow = now; renderFlow(); }
     if (isTab("health")) renderHealth();
     // Live countdowns for calendar + overview meetings
     $$("[data-cal-ts]").forEach(el => {
@@ -3883,6 +3916,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   connectBybitWS();
   catchUpFromServer(true);                    // if a signal server is configured, pull missed items
   setPage(state.page);                        // builds cards from restored prices immediately
+  ALL.forEach(m => updateCard(m.s));
   renderMTF();
   evaluate();                                 // signals from last session (trades + pats + verified news)
   renderNewsFeed();                           // previous headlines from localStorage right away
