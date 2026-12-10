@@ -15,7 +15,7 @@
 <link rel="dns-prefetch" href="https://stream.binance.com">
 <link rel="dns-prefetch" href="https://stream.bybit.com">
 <link rel="dns-prefetch" href="https://cryptocurrency.cv">
-<title>Trade Signals Pro · Accuracy + Performance Edition</title>
+<title>Trade Signals Pro · Multi-Timeframe Accuracy Edition</title>
 <style>
 /* ==========================================================================
    DESIGN TOKENS & ADAPTIVE THEME PALETTE
@@ -2282,9 +2282,17 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     let bonus = 0;
     const confTags = [];
 
+    const now = Date.now();
     const h1Aligned = st["1h"] === d;
     const h4Aligned = st["4h"] === d;
+    const m15Aligned = st["15m"] === d;
     const htfOpposed = (st["1h"] === -d && st["4h"] === -d);
+    // A direction without a recent candle refresh is not valid confluence.
+    // Timeframes are refreshed independently, so each has its own freshness window.
+    const h1Fresh = !!st["1hAt"] && now - st["1hAt"] <= 2 * 60 * 60 * 1000;
+    const h4Fresh = !!st["4hAt"] && now - st["4hAt"] <= 8 * 60 * 60 * 1000;
+    const m15Fresh = !!st["15mAt"] && now - st["15mAt"] <= 30 * 60 * 1000;
+    const priceFresh = !!(state.prices[m.s] && state.prices[m.s].px > 0 && now - state.prices[m.s].ts <= 20000);
     if (h1Aligned) { bonus += 4; confTags.push("1H Trend ✓"); }
     if (h4Aligned) { bonus += 5; confTags.push("4H Trend ✓"); }
     if (htfOpposed) { bonus -= 8; }
@@ -2304,19 +2312,39 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
     const isNewsLike = String(n.id || "").startsWith("n|") || String(n.id || "").startsWith("cal|") || String(n.id || "").startsWith("man|") || n.cat === "news" || n.cat === "macro" || (n.tags && n.tags.some(t => ["Breaking", "Calendar", "Macro", "Regulation", "Security", "News"].includes(t)));
     const isPattern = n.cat === "pattern" || String(n.id || "").startsWith("p|");
-    // Patterns: require at least one higher-timeframe agreement for accuracy
+    // Validate the actual locked levels as well as the signal direction. A valid
+    // pattern must have a correctly placed stop and at least 1.5R to its first target.
+    let riskRewardOk = true;
+    if (isPattern) {
+      riskRewardOk = false;
+      if (p && isFinite(p.px) && p.px > 0) {
+        const levels = getTradeLevels(m.s, p.px, n.side, n.tf || "1h");
+        const riskDistance = d > 0 ? p.px - levels.sl : levels.sl - p.px;
+        const rewardDistance = d > 0 ? levels.tp1 - p.px : p.px - levels.tp1;
+        const rr = riskDistance > 0 ? rewardDistance / riskDistance : 0;
+        riskRewardOk = isFinite(rr) && rr >= 1.5 && rewardDistance > 0;
+      }
+    }
+    // Patterns: require all higher-timeframe stages and valid trade geometry.
     // News/calendar: never hard-blocked by HTF/flow (event-driven)
     let passFilter = true;
     if (isPattern) {
       // Three-stage architecture: 4H+1H direction, 15M setup, closed 5M entry trigger.
       const entry5 = state.entry5Cache[m.s];
-      const entry5Fresh = !!(entry5 && Date.now() - entry5.ts <= 6 * 60 * 1000);
+      const entry5Fresh = !!(entry5 && entry5.dir && entry5.candleCloseAt &&
+        now >= entry5.candleCloseAt && now - entry5.candleCloseAt <= 2 * TFSEC["5m"] * 1000);
       const entry5Aligned = entry5Fresh && entry5.dir === d;
-      const trendAligned = h1Aligned && h4Aligned;
+      const trendAligned = h1Aligned && h4Aligned && m15Aligned;
       if (!trendAligned || htfOpposed) passFilter = false;
+      if (!h1Fresh || !h4Fresh || !m15Fresh || !priceFresh) passFilter = false;
       if (!entry5Aligned) passFilter = false;
+      if (!riskRewardOk) passFilter = false;
       if (n.score < 60) passFilter = false;
-      if (entry5Aligned) confTags.push("5M entry ✓");
+      if (trendAligned) confTags.push("4H + 1H + 15M aligned ✓");
+      if (!riskRewardOk) confTags.push("Risk/reward invalid · blocked");
+      else if (isPattern) confTags.push("Stop + target ≥ 1.5R ✓");
+      if (entry5Aligned) confTags.push("5M closed entry ✓");
+      if (!priceFresh) confTags.push("Stale price · blocked");
     }
     if (isNewsLike) {
       // Drop weak / conflicting news for accuracy
@@ -2329,7 +2357,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (reqFlow && flowOpposed) passFilter = false;
 
     const ad = $("adapt") && $("adapt").checked;
-    let finalScore = clamp(n.score + bonus + (ad ? adj(n) : 0), 0, 99);
+    // Confluence is a modest adjustment to the pattern's own evidence, not a substitute for it.
+    let finalScore = clamp(n.score + clamp(bonus, -8, 8) + (ad ? adj(n) : 0), 0, 99);
     // Cap pattern scores that fight the trend
     if (isPattern && htfOpposed) finalScore = Math.min(finalScore, 68);
     return { ...n, page, score: finalScore, confluence: confTags, passFilter };
@@ -3570,7 +3599,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (ws !== binWs) return;
       binWsOk = false; markH("WS: Binance Spot", false, 0, why);
       clearTimeout(binTimer);
-      binTimer = setTimeout(connectBinanceWS, Math.min(30000, 1000 * Math.pow(2, binTry++)));
+      const delay = Math.min(30000, 1000 * Math.pow(2, binTry++));
+      binTimer = setTimeout(connectBinanceWS, Math.round(delay * (0.8 + Math.random() * 0.4)));
     };
     ws.onerror = () => down("socket error");
     ws.onclose = () => down("closed");
@@ -3615,7 +3645,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (ws !== bybWs) return;
       bybWsOk = false; markH("WS: Bybit Spot", false, 0, why);
       clearInterval(bybPing); clearTimeout(bybTimer);
-      bybTimer = setTimeout(connectBybitWS, Math.min(30000, 1000 * Math.pow(2, bybTry++)));
+      const delay = Math.min(30000, 1000 * Math.pow(2, bybTry++));
+      bybTimer = setTimeout(connectBybitWS, Math.round(delay * (0.8 + Math.random() * 0.4)));
     };
     ws.onerror = () => down("socket error");
     ws.onclose = () => down("closed");
@@ -3686,6 +3717,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
           const st = state.mtf[m.s] || (state.mtf[m.s] = {});
           const view = cs.slice(-180);
           st[tf] = trendDir(view);
+          st[tf + "At"] = Date.now();
           if (tf === "1h") {
             const a = calcATR(view, 14); if (a > 0) state.atrCache[m.s] = a;
             st.adx1h = calcADX(view, 14);
@@ -3731,12 +3763,22 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
             const body = Math.abs(last.close - last.open);
             const lower = Math.min(last.open, last.close) - last.low;
             const upper = last.high - Math.max(last.open, last.close);
-            const bull = last.close > hi || (last.close > last.open && lower > body * 1.2 && last.close > cs[cs.length - 2].close);
-            const bear = last.close < lo || (last.close < last.open && upper > body * 1.2 && last.close < cs[cs.length - 2].close);
+            const priorVol = cs.slice(-21, -1).reduce((sum, c) => sum + (c.volume || 0), 0) / 20;
+            const volumeOk = priorVol > 0 && (last.volume || 0) >= priorVol * 0.8;
+            const bullRaw = last.close > hi || (last.close > last.open && lower > body * 1.2 && last.close > cs[cs.length - 2].close);
+            const bearRaw = last.close < lo || (last.close < last.open && upper > body * 1.2 && last.close < cs[cs.length - 2].close);
+            const bull = bullRaw && volumeOk;
+            const bear = bearRaw && volumeOk;
             m5 = bull ? 1 : bear ? -1 : 0;
             trigger = !!m5;
-            candleNote = trigger ? (m5 > 0 ? "Bullish 5m trigger" : "Bearish 5m trigger") : "Waiting for 5m break / rejection";
-            state.entry5Cache[m.s] = { dir: trigger ? m5 : 0, ts: Date.now(), candleTime: last.time };
+            candleNote = trigger ? (m5 > 0 ? "Bullish 5m trigger · volume confirmed" : "Bearish 5m trigger · volume confirmed")
+              : (bullRaw || bearRaw) && !volumeOk ? "5m trigger rejected · weak volume" : "Waiting for 5m break / rejection";
+            state.entry5Cache[m.s] = {
+              dir: trigger ? m5 : 0,
+              ts: Date.now(),
+              candleTime: last.time,
+              candleCloseAt: (last.time + TFSEC["5m"]) * 1000
+            };
           } else candleNote = `Insufficient 5m candles (${candleCount}/30)`;
         } catch (e) { candleNote = "5m feed error: " + String(e && e.message || e).slice(0, 70); }
 
@@ -3745,15 +3787,26 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         const priceReady = !!state.prices[m.s];
         const trend = h1 > 0 && h4 > 0 ? 1 : h1 < 0 && h4 < 0 ? -1 : 0;
         const aligned = !!trend && m15 === trend;
-        const sameWay = trigger && m5 === trend;
+        const now = Date.now();
+        const priceFresh = !!(state.prices[m.s] && now - state.prices[m.s].ts <= 20000);
+        const trendFresh = !!(st["4hAt"] && now - st["4hAt"] <= 8 * 3600e3 &&
+          st["1hAt"] && now - st["1hAt"] <= 2 * 3600e3 &&
+          st["15mAt"] && now - st["15mAt"] <= 30 * 60e3);
+        const entryFresh = !!(state.entry5Cache[m.s] && state.entry5Cache[m.s].dir &&
+          state.entry5Cache[m.s].candleCloseAt && now >= state.entry5Cache[m.s].candleCloseAt &&
+          now - state.entry5Cache[m.s].candleCloseAt <= 2 * TFSEC["5m"] * 1000);
+        const sameWay = trigger && entryFresh && m5 === trend;
         const direction = trend > 0 ? "LONG bias" : trend < 0 ? "SHORT bias" : "NO CLEAR 4H+1H BIAS";
-        const status = !priceReady ? "DATA WAIT" : !h4 || !h1 ? "WAIT · trend data missing" : !trend ? "WAIT · 4H/1H disagree" : !aligned ? "WAIT · 15m setup not aligned" : !sameWay ? "WATCH · waiting 5m entry" : "WATCH · entry trigger aligned";
+        const status = !priceFresh ? "DATA WAIT · stale price" : !h4 || !h1 ? "WAIT · trend data missing" : !trend ? "WAIT · 4H/1H disagree" : !aligned ? "WAIT · 15m setup not aligned" : !trendFresh ? "DATA WAIT · stale trend" : !sameWay ? "WATCH · waiting fresh 5m entry" : "WATCH · entry trigger aligned";
         const tone = sameWay && aligned ? "var(--up)" : aligned ? "var(--warn)" : "var(--muted)";
         const fmtBt = b => b ? `${b.L.n}/${BT_MIN_N} long · ${b.S.n}/${BT_MIN_N} short samples` : "Backtest not ready";
         const backtest = [fmtBt(bt15), fmtBt(bt1h)].join("<br>");
         const blockers = [];
         if (!priceReady) blockers.push("Live price unavailable");
+        else if (!priceFresh) blockers.push("Live price older than 20 seconds");
         if (!h4 || !h1) blockers.push("4H/1H trend data missing");
+        if (!trendFresh) blockers.push("Trend candles are stale; refresh 4H/1H/15M data");
+        if (trigger && !entryFresh) blockers.push("5M trigger candle is stale or not fully closed");
         else if (!trend) blockers.push("4H and 1H trend disagree");
         else if (!aligned) blockers.push("15m direction does not agree with 4H+1H");
         if (trend && aligned && !sameWay) blockers.push(candleNote);
@@ -3763,7 +3816,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         const pill = (name, ok, text) => `<span class="tag" style="display:inline-block;margin:2px;border-color:${ok ? "var(--up)" : "var(--line)"};color:${ok ? "var(--up)" : "var(--muted)"}">${name}: ${text}</span>`;
         return `<div class="cal-item" style="display:block;padding:12px">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(m.n)}</b><b style="color:${tone}">${status}</b></div>
-          <div style="margin:8px 0">${pill("Price",priceReady,priceReady ? "LIVE" : "MISSING")} ${pill("4H",!!h4,h4 > 0 ? "BULL" : h4 < 0 ? "BEAR" : "NEUTRAL")} ${pill("1H",!!h1,h1 > 0 ? "BULL" : h1 < 0 ? "BEAR" : "NEUTRAL")} ${pill("15M",!!m15,m15 > 0 ? "BULL" : m15 < 0 ? "BEAR" : "NEUTRAL")} ${pill("5M",trigger,candleNote)}</div>
+          <div style="margin:8px 0">${pill("Price",priceReady,priceReady ? "LIVE" : "MISSING")} ${pill("4H",!!h4,h4 > 0 ? "BULL" : h4 < 0 ? "BEAR" : "NEUTRAL")} ${pill("1H",!!h1,h1 > 0 ? "BULL" : h1 < 0 ? "BEAR" : "NEUTRAL")} ${pill("15M",!!m15,m15 > 0 ? "BULL" : m15 < 0 ? "BEAR" : "NEUTRAL")} ${pill("5M",trigger && entryFresh,candleNote)}</div>
           <div class="cal-m" style="line-height:1.7"><b>Backtest:</b> ${backtest}<br><b>Confirmed 15m setups:</b> ${pat15}<br><b>Why no signal:</b> ${blockers.length ? blockers.map(esc).join(" · ") : "Trend and entry watch align; full signal gates still need to pass."}</div>
         </div>`;
       }));
