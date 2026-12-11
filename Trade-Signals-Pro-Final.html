@@ -525,7 +525,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </svg>
       </div>
       <span>Trade Signals</span>
-      <small>Final v50 · Fast</small>
+      <small>Final v51 · Autonomous</small>
     </div>
 
     <div class="feeds" aria-label="Data feed status">
@@ -761,11 +761,39 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
       <div>
         <h3 style="margin:0;font-size:15px;text-transform:none;letter-spacing:0;color:var(--tx)">Trading Agents</h3>
-        <div class="mu" style="font-size:12px;margin-top:2px">Candle Pattern Agent · News Agent (accuracy + speed) · connected to live signals</div>
+        <div class="mu" style="font-size:12px;margin-top:2px">Autonomous Analysis Engine · Candle Pattern · News (accuracy + speed) · live signals</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button id="btn-pat-scan" class="sm primary" type="button">Scan Patterns</button>
-        <button id="btn-news-scan" class="sm primary" type="button">Scan News Fast</button>
+        <button id="btn-auto-scan" class="sm primary" type="button">Run Autonomous Scan</button>
+        <button id="btn-pat-scan" class="sm" type="button">Scan Patterns</button>
+        <button id="btn-news-scan" class="sm" type="button">Scan News Fast</button>
+      </div>
+    </div>
+
+    <!-- AUTONOMOUS MARKET ANALYSIS ENGINE -->
+    <div class="panel" style="padding:16px;margin-bottom:14px;border-left:4px solid var(--gold)">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+        <div>
+          <h3 style="margin:0;font-size:14px;text-transform:none;letter-spacing:0;color:var(--tx)">Autonomous Market Analysis Engine</h3>
+          <div class="mu" style="font-size:12px;margin-top:2px">Structure · HTF trend · 15m pattern · 5m confirm · S/R · liquidity · volume · R:R validation</div>
+        </div>
+        <span class="tag" id="auto-agent-status" style="background:var(--gold-bg);color:var(--gold);border-color:var(--gold)">Ready</span>
+      </div>
+      <div class="kpi" style="margin-bottom:12px">
+        <div>BUY decisions<b id="auto-buys" class="up">0</b></div>
+        <div>SELL decisions<b id="auto-sells" class="down">0</b></div>
+        <div>WAIT / rejected<b id="auto-waits">0</b></div>
+        <div>Last latency<b id="auto-lat">—</b></div>
+      </div>
+      <div id="auto-agent-summary" class="mu" style="font-size:13.5px;line-height:1.6;margin-bottom:12px;padding:12px;background:var(--panel2);border-radius:10px;border:1px solid var(--line)">
+        Contract: Dashboard builds market snapshot → engine returns BUY/SELL/WAIT with entry, SL, TP1–3, confidence, reasons, and reject reasons. Weak or conflicting setups are rejected before any signal is locked.
+      </div>
+      <div id="auto-agent-board" style="font-size:13px;line-height:1.5;max-height:280px;overflow-y:auto">
+        <div class="idle" style="margin:8px 0"><i></i>Waiting for autonomous scan…</div>
+      </div>
+      <h3 style="margin:16px 0 8px;font-size:12px">Agent ↔ Dashboard communication (verify)</h3>
+      <div id="agent-trace" class="mono" style="font-size:11.5px;line-height:1.45;max-height:180px;overflow-y:auto;padding:10px;background:var(--panel2);border-radius:10px;border:1px solid var(--line);color:var(--mu)">
+        No exchanges yet. Open this tab or press “Run Autonomous Scan”.
       </div>
     </div>
 
@@ -2337,6 +2365,485 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   };
 
   /* ==========================================================================
+     AUTONOMOUS MARKET ANALYSIS ENGINE + AGENT ↔ DASHBOARD CONTRACT
+     Dashboard builds a snapshot → agent analyzes → returns structured decisions.
+     This is the single source of truth for pure technical setups.
+     ========================================================================== */
+
+  /** In-memory verification log (last N exchanges) for agent–dashboard communication */
+  const agentTrace = [];
+  const AGENT_TRACE_MAX = 24;
+  function pushAgentTrace(entry) {
+    agentTrace.unshift({ at: Date.now(), ...entry });
+    if (agentTrace.length > AGENT_TRACE_MAX) agentTrace.length = AGENT_TRACE_MAX;
+  }
+
+  /**
+   * Dashboard → Agent snapshot
+   * Contains only what the analysis engine needs; no DOM, no side effects.
+   */
+  function buildMarketSnapshot(symbols) {
+    const syms = symbols && symbols.length ? symbols : ALL.map(m => m.s);
+    const now = Date.now();
+    const prices = {};
+    const mtf = {};
+    const atr = {};
+    const atr15 = {};
+    const entry5 = {};
+    const flow = {};
+    const candles = {}; // optional pre-loaded closed candles by "SYM|tf"
+
+    syms.forEach(sym => {
+      const p = state.prices[sym];
+      if (p) prices[sym] = { px: p.px, chg: p.chg, high: p.high, low: p.low, vol: p.vol, ts: p.ts, src: p.src };
+      const st = state.mtf[sym];
+      if (st) mtf[sym] = {
+        "15m": st["15m"], "1h": st["1h"], "4h": st["4h"], "1d": st["1d"],
+        "15mAt": st["15mAt"], "1hAt": st["1hAt"], "4hAt": st["4hAt"], "1dAt": st["1dAt"],
+        adx1h: st.adx1h, vwap1h: st.vwap1h
+      };
+      if (state.atrCache[sym] > 0) atr[sym] = state.atrCache[sym];
+      if (state.atr15Cache[sym] > 0) atr15[sym] = state.atr15Cache[sym];
+      if (state.entry5Cache[sym]) entry5[sym] = { ...state.entry5Cache[sym] };
+      flow[sym] = getFlowRatio(sym);
+
+      // Prefer already-cached candle series (sync path)
+      ["15m", "1h", "4h", "5m"].forEach(tf => {
+        const key = sym + "|" + tf;
+        const c = typeof candleCache !== "undefined" ? candleCache[key] : null;
+        if (c && c.data && c.data.length >= 40) {
+          candles[key] = c.data.slice(-(tf === "15m" || tf === "5m" ? 120 : 80));
+        }
+      });
+    });
+
+    return {
+      type: "ANALYZE",
+      requestId: "req-" + now + "-" + Math.random().toString(36).slice(2, 7),
+      symbols: syms,
+      timeframes: ["5m", "15m", "1h", "4h", "1d"],
+      marketData: { prices, candles, mtf, atr, atr15, entry5, flow, timestamp: now },
+      options: {
+        minScore: (typeof minScore === "function" ? minScore() : 70),
+        slMode: ($("sl-mode") && $("sl-mode").value) || "atr",
+        requireHtf: !!( $("chk-htf") && $("chk-htf").checked ),
+        requireFlow: !!( $("chk-flow") && $("chk-flow").checked )
+      }
+    };
+  }
+
+  /**
+   * Structure helpers used only by the autonomous engine
+   */
+  function structureLabel(cs, lookback = 12) {
+    if (!cs || cs.length < lookback * 2) return { label: "unknown", dir: 0 };
+    const rec = cs.slice(-lookback);
+    const pri = cs.slice(-lookback * 2, -lookback);
+    const hi = a => Math.max(...a.map(c => c.high));
+    const lo = a => Math.min(...a.map(c => c.low));
+    const hh = hi(rec) > hi(pri), hl = lo(rec) > lo(pri);
+    const lh = hi(rec) < hi(pri), ll = lo(rec) < lo(pri);
+    if (hh && hl) return { label: "HH/HL", dir: 1 };
+    if (lh && ll) return { label: "LH/LL", dir: -1 };
+    if (hh && ll) return { label: "expanding", dir: 0 };
+    if (lh && hl) return { label: "contracting", dir: 0 };
+    return { label: "mixed", dir: 0 };
+  }
+
+  function nearestSwingLevels(cs, atr) {
+    if (!cs || cs.length < 20 || !(atr > 0)) return { support: null, resistance: null };
+    const win = cs.slice(-48);
+    const swingLo = Math.min(...win.map(c => c.low));
+    const swingHi = Math.max(...win.map(c => c.high));
+    return { support: swingLo, resistance: swingHi };
+  }
+
+  function detectLiquiditySweep(cs, side, atr) {
+    // Simple sweep: wick beyond recent extreme that closes back inside
+    if (!cs || cs.length < 8 || !(atr > 0)) return false;
+    const c = cs[cs.length - 1];
+    const prior = cs.slice(-12, -1);
+    const priorHi = Math.max(...prior.map(x => x.high));
+    const priorLo = Math.min(...prior.map(x => x.low));
+    if (side === "L") {
+      return c.low < priorLo - 0.15 * atr && c.close > priorLo;
+    }
+    if (side === "S") {
+      return c.high > priorHi + 0.15 * atr && c.close < priorHi;
+    }
+    return false;
+  }
+
+  /**
+   * Core autonomous analyzer for one symbol.
+   * Returns a decision object matching the agent contract.
+   */
+  function analyzeSymbol(sym, snap) {
+    const md = snap.marketData;
+    const opt = snap.options || {};
+    const reasons = [];
+    const rejectReasons = [];
+    const now = md.timestamp || Date.now();
+
+    const price = md.prices[sym];
+    const mtf = md.mtf[sym] || {};
+    const atr1h = md.atr[sym];
+    const atr15 = md.atr15[sym] || (atr1h ? atr1h * 0.45 : null);
+    const entry5 = md.entry5[sym];
+    const fl = md.flow[sym] || { buyPct: 50, tot: 0 };
+    const meta = ALL.find(m => m.s === sym) || { s: sym, n: sym.replace("USDT", "") };
+
+    // --- Data freshness ---
+    const priceAge = price ? now - price.ts : 9e15;
+    const priceFresh = price && price.px > 0 && priceAge <= 25000;
+    if (!priceFresh) {
+      rejectReasons.push("live price stale or missing (" + (price ? Math.round(priceAge / 1000) + "s" : "n/a") + ")");
+    }
+    const h1Fresh = !!mtf["1hAt"] && now - mtf["1hAt"] <= 2 * 3600e3;
+    const h4Fresh = !!mtf["4hAt"] && now - mtf["4hAt"] <= 8 * 3600e3;
+    const m15Fresh = !!mtf["15mAt"] && now - mtf["15mAt"] <= 30 * 60e3;
+    if (!h1Fresh || !h4Fresh) rejectReasons.push("higher-timeframe trend data not fresh");
+
+    const cs15 = md.candles[sym + "|15m"];
+    const cs1h = md.candles[sym + "|1h"];
+    const cs5 = md.candles[sym + "|5m"];
+    if (!cs15 || cs15.length < 55) rejectReasons.push("insufficient 15m candles for structure/pattern");
+
+    // Early exit if critical data missing
+    if (rejectReasons.length >= 2 && !priceFresh) {
+      return {
+        symbol: sym, n: meta.n, side: "WAIT", entry: price ? price.px : null,
+        sl: null, tp1: null, tp2: null, tp3: null, confidence: 0,
+        reasons: [], rejectReasons, structure: {}, rr: null, dataAgeMs: priceAge,
+        source: "autonomous"
+      };
+    }
+
+    // --- Trend (4H + 1H) ---
+    const t1h = mtf["1h"] || 0;
+    const t4h = mtf["4h"] || 0;
+    const t15 = mtf["15m"] || 0;
+    let trendDir = 0;
+    if (t1h === 1 && t4h === 1) trendDir = 1;
+    else if (t1h === -1 && t4h === -1) trendDir = -1;
+    else if (t1h === t4h && t1h !== 0) trendDir = t1h;
+    if (trendDir === 0) rejectReasons.push("4H+1H trend not aligned (mixed or flat)");
+    else reasons.push(trendDir > 0 ? "4H+1H bullish trend" : "4H+1H bearish trend");
+
+    // --- Market structure on 15m ---
+    const closed15 = cs15 ? cs15.slice(0, -1) : [];
+    const struct = structureLabel(closed15, 10);
+    if (struct.dir !== 0 && struct.dir === trendDir) {
+      reasons.push("structure " + struct.label + " agrees with trend");
+    } else if (struct.dir !== 0 && trendDir !== 0 && struct.dir !== trendDir) {
+      rejectReasons.push("structure " + struct.label + " conflicts with HTF trend");
+    }
+
+    // --- Pattern (15m last closed) ---
+    let pattern = null;
+    let ind15 = null;
+    if (closed15.length >= 52) {
+      ind15 = indicators(closed15);
+      const i = closed15.length - 1;
+      const quals = qualified(closed15, ind15, i);
+      // Prefer patterns that agree with trendDir
+      const aligned = trendDir !== 0 ? quals.filter(q => (q.side === "L" ? 1 : -1) === trendDir) : quals;
+      const pool = aligned.length ? aligned : quals;
+      if (pool.length) {
+        pattern = pool.sort((a, b) => (b.vol || 0) - (a.vol || 0))[0];
+        reasons.push("15m pattern: " + pattern.name + (pattern.loc ? " (" + pattern.loc + ")" : ""));
+      } else {
+        rejectReasons.push("no qualified 15m pattern on last closed candle");
+      }
+    }
+
+    // --- Entry confirmation (5m) ---
+    let entry5Ok = false;
+    if (entry5 && entry5.dir && entry5.candleCloseAt) {
+      const age = now - entry5.candleCloseAt;
+      const fresh5 = age >= 0 && age <= 2 * (TFSEC["5m"] || 300) * 1000;
+      if (fresh5 && trendDir !== 0 && entry5.dir === trendDir) {
+        entry5Ok = true;
+        reasons.push("5m closed entry trigger aligned");
+      } else if (fresh5 && trendDir !== 0 && entry5.dir !== trendDir) {
+        rejectReasons.push("5m entry trigger opposes HTF trend");
+      } else {
+        rejectReasons.push("no fresh closed 5m entry confirmation");
+      }
+    } else {
+      // Fallback: if we have 5m candles, check last closed bar direction
+      if (cs5 && cs5.length >= 3) {
+        const c5 = cs5.slice(0, -1);
+        const last = c5[c5.length - 1];
+        const prev = c5[c5.length - 2];
+        const dir5 = last.close > prev.close ? 1 : last.close < prev.close ? -1 : 0;
+        if (trendDir !== 0 && dir5 === trendDir) {
+          entry5Ok = true;
+          reasons.push("5m momentum confirms direction");
+        } else {
+          rejectReasons.push("5m confirmation missing");
+        }
+      } else {
+        rejectReasons.push("5m confirmation data unavailable");
+      }
+    }
+
+    // --- Support / resistance & room ---
+    const atrUse = atr15 || atr1h;
+    const levels = nearestSwingLevels(closed15, atrUse);
+    const px = price ? price.px : null;
+    let nearLevel = false;
+    if (px && atrUse > 0 && levels.support != null) {
+      if (trendDir > 0 && (px - levels.support) <= atrUse * 0.9) {
+        nearLevel = true;
+        reasons.push("near recent support");
+      } else if (trendDir < 0 && (levels.resistance - px) <= atrUse * 0.9) {
+        nearLevel = true;
+        reasons.push("near recent resistance");
+      }
+    }
+
+    // --- Liquidity sweep (bonus) ---
+    let sweep = false;
+    if (closed15.length && atrUse > 0 && trendDir !== 0) {
+      sweep = detectLiquiditySweep(closed15, trendDir > 0 ? "L" : "S", atrUse);
+      if (sweep) reasons.push("liquidity sweep detected");
+    }
+
+    // --- Volume & momentum ---
+    let volOk = false;
+    if (ind15 && closed15.length) {
+      const i = closed15.length - 1;
+      const vr = isFinite(ind15.vma[i]) && ind15.vma[i] > 0 ? (closed15[i].volume || 0) / ind15.vma[i] : 0;
+      volOk = vr >= 0.9;
+      if (volOk) reasons.push("volume on pattern ≥ avg");
+      else rejectReasons.push("volume on setup candle weak");
+      const rsi = ind15.rsi[i];
+      if (isFinite(rsi)) {
+        if (trendDir > 0 && rsi > 72) rejectReasons.push("RSI overextended for long (" + rsi.toFixed(0) + ")");
+        if (trendDir < 0 && rsi < 28) rejectReasons.push("RSI overextended for short (" + rsi.toFixed(0) + ")");
+      }
+    }
+
+    // --- Order flow ---
+    if (fl.tot > 8000) {
+      if (trendDir > 0 && fl.buyPct >= 54) reasons.push("order flow supports longs (" + Math.round(fl.buyPct) + "% buy)");
+      else if (trendDir < 0 && fl.buyPct <= 46) reasons.push("order flow supports shorts (" + Math.round(100 - fl.buyPct) + "% sell)");
+      else if (trendDir > 0 && fl.buyPct <= 40) rejectReasons.push("order flow strongly against long");
+      else if (trendDir < 0 && fl.buyPct >= 60) rejectReasons.push("order flow strongly against short");
+    }
+
+    // --- Volatility filter ---
+    if (atr1h && px && atr1h / px < 0.002) rejectReasons.push("volatility too low (ATR/price)");
+    if (atr1h && px && atr1h / px > 0.08) rejectReasons.push("volatility extremely high — reduce size / skip");
+
+    // --- Decide side ---
+    let side = "WAIT";
+    if (trendDir === 1 && pattern && pattern.side === "L" && entry5Ok && priceFresh) side = "BUY";
+    else if (trendDir === -1 && pattern && pattern.side === "S" && entry5Ok && priceFresh) side = "SELL";
+    else if (trendDir !== 0 && entry5Ok && priceFresh && nearLevel && volOk && !pattern) {
+      // Structure + level + confirmation without classic pattern name still allowed at lower confidence
+      side = trendDir > 0 ? "BUY" : "SELL";
+      reasons.push("structure + level + 5m confirm (no named pattern)");
+    }
+
+    // Hard blocks from options
+    if (opt.requireHtf && trendDir === 0) {
+      side = "WAIT";
+      rejectReasons.push("HTF alignment required by settings");
+    }
+    if (opt.requireFlow && fl.tot > 15000) {
+      if (side === "BUY" && fl.buyPct < 45) { side = "WAIT"; rejectReasons.push("flow filter blocked long"); }
+      if (side === "SELL" && fl.buyPct > 55) { side = "WAIT"; rejectReasons.push("flow filter blocked short"); }
+    }
+
+    // --- Levels & R:R ---
+    let entry = px, sl = null, tp1 = null, tp2 = null, tp3 = null, rr = null;
+    const tradeSide = side === "BUY" ? "L" : side === "SELL" ? "S" : null;
+    if (tradeSide && entry > 0) {
+      const lv = getTradeLevels(sym, entry, tradeSide, "1h");
+      sl = lv.sl; tp1 = lv.tp1; tp2 = lv.tp2;
+      const risk = Math.abs(entry - sl);
+      if (risk > 0) {
+        tp3 = entry + (tradeSide === "L" ? 1 : -1) * risk * 3;
+        rr = Math.abs(tp1 - entry) / risk;
+        if (rr < 1.2) {
+          rejectReasons.push("R:R below 1.2 (" + rr.toFixed(2) + ")");
+          side = "WAIT";
+        } else {
+          reasons.push("R:R " + rr.toFixed(2) + " (" + (lv.mode || "ATR") + ")");
+        }
+      }
+      // Stop validity: SL must be beyond structure
+      if (sl && atrUse > 0) {
+        if (tradeSide === "L" && levels.support != null && sl > levels.support + 0.2 * atrUse) {
+          // optional tighter stop ok; no reject
+        }
+        if (tradeSide === "S" && levels.resistance != null && sl < levels.resistance - 0.2 * atrUse) {
+          // same
+        }
+      }
+    }
+
+    // --- Confidence ---
+    let confidence = 0;
+    if (side !== "WAIT") {
+      confidence = 55;
+      if (t1h === trendDir && t4h === trendDir) confidence += 10;
+      if (t15 === trendDir) confidence += 4;
+      if (pattern) confidence += 8;
+      if (entry5Ok) confidence += 6;
+      if (volOk) confidence += 4;
+      if (nearLevel) confidence += 4;
+      if (sweep) confidence += 3;
+      if (struct.dir === trendDir) confidence += 4;
+      if (fl.tot > 8000 && ((trendDir > 0 && fl.buyPct >= 55) || (trendDir < 0 && fl.buyPct <= 45))) confidence += 3;
+      if (rr >= 1.8) confidence += 3;
+      if (mtf.adx1h >= 22) confidence += 3;
+      if (mtf.adx1h >= 30) confidence += 2;
+      confidence = clamp(Math.round(confidence), 50, 96);
+      if (confidence < (opt.minScore || 70)) {
+        rejectReasons.push("confidence " + confidence + " below min " + (opt.minScore || 70));
+        side = "WAIT";
+      }
+    }
+
+    // Clean reject list when we actually take the trade
+    const finalReject = side === "WAIT" ? Array.from(new Set(rejectReasons)) : [];
+    const finalReasons = Array.from(new Set(reasons));
+
+    return {
+      symbol: sym,
+      n: meta.n,
+      side,                                 // BUY | SELL | WAIT
+      entry: entry || null,
+      sl, tp1, tp2, tp3,
+      confidence: side === "WAIT" ? 0 : confidence,
+      reasons: finalReasons,
+      rejectReasons: finalReject,
+      structure: {
+        label: struct.label,
+        trend4h: t4h,
+        trend1h: t1h,
+        trend15m: t15,
+        pattern15m: pattern ? pattern.name : null,
+        patternLoc: pattern ? pattern.loc : null,
+        confirm5m: entry5Ok,
+        support: levels.support,
+        resistance: levels.resistance,
+        sweep
+      },
+      rr,
+      dataAgeMs: priceAge,
+      source: "autonomous",
+      ts: now
+    };
+  }
+
+  /**
+   * Agent entry point: analyze full snapshot → structured result
+   */
+  function analyzeMarket(snapshot) {
+    const t0 = performance.now();
+    const decisions = (snapshot.symbols || []).map(sym => analyzeSymbol(sym, snapshot));
+    const result = {
+      type: "ANALYSIS_RESULT",
+      requestId: snapshot.requestId,
+      decisions,
+      meta: {
+        processedAt: Date.now(),
+        latencyMs: Math.round(performance.now() - t0),
+        version: "autonomous-v1"
+      }
+    };
+    pushAgentTrace({
+      dir: "out",
+      requestId: snapshot.requestId,
+      symbols: snapshot.symbols,
+      decisions: decisions.map(d => ({ symbol: d.symbol, side: d.side, conf: d.confidence, rejects: d.rejectReasons.slice(0, 2) })),
+      latencyMs: result.meta.latencyMs
+    });
+    return result;
+  }
+
+  /**
+   * Convert autonomous decisions into dashboard signal items (compatible with existing pipeline)
+   */
+  function decisionsToSignals(result) {
+    const out = [];
+    (result.decisions || []).forEach(d => {
+      if (d.side !== "BUY" && d.side !== "SELL") return;
+      const side = d.side === "BUY" ? "L" : "S";
+      const page = GOLD_SET.has(d.n) ? "gold" : "crypto";
+      const m = ALL.find(x => x.s === d.symbol) || { s: d.symbol, n: d.n };
+      out.push({
+        id: "a|" + d.symbol + "|" + (d.structure.pattern15m || "struct") + "|" + Math.floor((d.ts || Date.now()) / 60000),
+        title: (d.structure.pattern15m || "Structure setup") + " · autonomous · " + d.n,
+        symbol: d.n,
+        n: d.n,
+        sym: d.symbol,
+        side,
+        score: d.confidence,
+        tags: ["Autonomous", "Candle", "Confirmed", ...(d.structure.pattern15m ? ["Pattern"] : ["Structure"])],
+        ts: d.ts || Date.now(),
+        link: "",
+        cat: "pattern",
+        page,
+        tgt: m,
+        note: d.reasons.slice(0, 4).join(" · "),
+        confluence: d.reasons.filter(r => /trend|pattern|5m|flow|support|resistance|sweep|R:R/i.test(r)),
+        agent: {
+          entry: d.entry, sl: d.sl, tp1: d.tp1, tp2: d.tp2, tp3: d.tp3,
+          rr: d.rr, rejectReasons: d.rejectReasons, structure: d.structure
+        }
+      });
+    });
+    return out;
+  }
+
+  /**
+   * Run one full agent cycle: build snapshot → analyze → merge into state.pats
+   * Throttled: skips if a cycle ran recently unless force=true.
+   */
+  let lastAutoAt = 0;
+  const AUTO_MIN_MS = 8000;
+  function runAutonomousAgent(symbols, force) {
+    const now = Date.now();
+    if (!force && now - lastAutoAt < AUTO_MIN_MS) return state.lastAgentResult || null;
+    lastAutoAt = now;
+
+    const snap = buildMarketSnapshot(symbols);
+    pushAgentTrace({
+      dir: "in",
+      requestId: snap.requestId,
+      symbols: snap.symbols,
+      priceCount: Object.keys(snap.marketData.prices).length,
+      candleKeys: Object.keys(snap.marketData.candles).length,
+      mtfCount: Object.keys(snap.marketData.mtf).length
+    });
+    const result = analyzeMarket(snap);
+    const signals = decisionsToSignals(result);
+
+    // Merge: replace prior autonomous signals for these symbols, keep others
+    const symSet = new Set(snap.symbols);
+    state.pats = (state.pats || []).filter(p => {
+      if (!String(p.id || "").startsWith("a|")) return true;
+      const sym = p.sym || (ALL.find(m => m.n === p.symbol) || {}).s;
+      return !symSet.has(sym);
+    }).concat(signals.filter(s => Date.now() - s.ts < 6 * 3600e3));
+
+    // Expose last result for Agents UI
+    state.lastAgentResult = result;
+    return result;
+  }
+
+  /** Async variant: refresh 5m triggers first, then analyze (used by manual scan / MTF). */
+  async function runAutonomousAgentAsync(symbols, force) {
+    try { await refreshEntry5Triggers(symbols); } catch {}
+    return runAutonomousAgent(symbols, force !== false);
+  }
+
+  /* ==========================================================================
      MULTI-FACTOR CONFLUENCE ENGINE, SCORING & 0MS TRADE TRACKING
      ========================================================================== */
   const setLed = (id, st) => { $(id).className = "led" + (st ? " " + st : ""); };
@@ -2761,7 +3268,14 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }).join("");
   }
 
-  function evaluateNow() { renderDec(); renderSigs(); renderOverviewSigs(); renderBt(); checkAlerts(); lockAll(); renderLiveBanner(); }
+  function evaluateNow() {
+    // Autonomous agent cycle (throttled; snapshot → analysis → decisions → state.pats)
+    try { runAutonomousAgent(MARKETS[state.page].map(m => m.s), false); } catch (e) { console.warn("autonomous agent", e); }
+    renderDec(); renderSigs(); renderOverviewSigs(); renderBt(); checkAlerts(); lockAll(); renderLiveBanner();
+    if (typeof isTab === "function" && isTab("agents")) {
+      try { renderAutonomousAgent(); renderAgentTrace(); runPatternAgent(); } catch {}
+    }
+  }
   let evTimer = 0, evLast = 0;
   function evaluate() {                                          // many things ask for a refresh at once; do it once
     const wait = 100 - (Date.now() - evLast);
@@ -3822,6 +4336,25 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   };
   let mtfPaintT = 0;
   const paintMTF = () => { if (!mtfPaintT) mtfPaintT = setTimeout(() => { mtfPaintT = 0; renderMTF(); evaluate(); bootDirty = true; }, 60); };
+  /** Populate entry5Cache from the last CLOSED 5m candle (direction + close time). */
+  async function refreshEntry5Triggers(symbols) {
+    const syms = symbols && symbols.length ? symbols : ALL.map(m => m.s);
+    await Promise.all(syms.map(async sym => {
+      try {
+        const raw = await loadCandles(sym, "5m", 30);
+        if (!raw || raw.length < 3) return;
+        // last fully closed bar (exclude forming candle)
+        const closed = raw.slice(0, -1);
+        const last = closed[closed.length - 1];
+        const prev = closed[closed.length - 2];
+        if (!last || !prev) return;
+        const dir = last.close > prev.close ? 1 : last.close < prev.close ? -1 : 0;
+        const candleCloseAt = (last.time + (TFSEC["5m"] || 300)) * 1000;
+        state.entry5Cache[sym] = { dir, candleCloseAt, px: last.close, ts: Date.now() };
+      } catch {}
+    }));
+  }
+
   async function refreshMTFAndATR() {
     if (busyMtf) return;
     busyMtf = true;
@@ -3843,6 +4376,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
           paintMTF();                                              // show each result as soon as it arrives
         } catch {}
       })));
+      // Keep 5m entry triggers fresh for autonomous + pattern confluence filters
+      try { await refreshEntry5Triggers(); } catch {}
     } finally { busyMtf = false; }
   }
   function renderMTF() {
@@ -3937,7 +4472,79 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   function onTab(id) {
     if (id === "hist") renderHist();
     if (id === "health") renderHealth();
-    if (id === "agents") { runPatternAgent(); runNewsAgent(); }
+    if (id === "agents") {
+      runAutonomousAgentAsync(MARKETS[state.page].map(m => m.s), true)
+        .then(() => { renderAutonomousAgent(); renderAgentTrace(); })
+        .catch(() => { renderAutonomousAgent(); renderAgentTrace(); });
+      runPatternAgent();
+      runNewsAgent();
+    }
+  }
+
+  function renderAgentTrace() {
+    const box = $("agent-trace");
+    if (!box) return;
+    if (!agentTrace.length) {
+      box.innerHTML = "No exchanges yet. Open this tab or press “Run Autonomous Scan”.";
+      return;
+    }
+    box.innerHTML = agentTrace.slice(0, 12).map(e => {
+      const t = new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      if (e.dir === "in") {
+        return `<div style="margin-bottom:6px"><span class="ac">→ IN</span> ${t} · req ${esc(String(e.requestId || "").slice(-8))} · symbols [${(e.symbols || []).map(s => s.replace("USDT","")).join(", ")}] · prices ${e.priceCount || 0} · candles ${e.candleKeys || 0} · mtf ${e.mtfCount || 0}</div>`;
+      }
+      const dec = (e.decisions || []).map(d => `${d.symbol.replace("USDT","")}:${d.side}${d.conf ? "(" + d.conf + ")" : ""}${d.rejects && d.rejects.length ? " [" + d.rejects[0] + "]" : ""}`).join(" · ");
+      return `<div style="margin-bottom:6px"><span class="up">← OUT</span> ${t} · req ${esc(String(e.requestId || "").slice(-8))} · ${e.latencyMs != null ? e.latencyMs + "ms" : ""} · ${esc(dec || "no decisions")}</div>`;
+    }).join("");
+  }
+
+  function renderAutonomousAgent() {
+    const st = $("auto-agent-status");
+    const result = state.lastAgentResult;
+    if (!result || !result.decisions) {
+      if (st) { st.textContent = "Waiting"; st.style.color = "var(--mu)"; }
+      if ($("auto-agent-board")) $("auto-agent-board").innerHTML = '<div class="idle" style="margin:8px 0"><i></i>No analysis yet — run scan or wait for evaluate cycle.</div>';
+      return;
+    }
+    const dec = result.decisions;
+    const buys = dec.filter(d => d.side === "BUY").length;
+    const sells = dec.filter(d => d.side === "SELL").length;
+    const waits = dec.filter(d => d.side === "WAIT").length;
+    if ($("auto-buys")) $("auto-buys").textContent = String(buys);
+    if ($("auto-sells")) $("auto-sells").textContent = String(sells);
+    if ($("auto-waits")) $("auto-waits").textContent = String(waits);
+    if ($("auto-lat")) $("auto-lat").textContent = (result.meta && result.meta.latencyMs != null) ? result.meta.latencyMs + " ms" : "—";
+    if (st) {
+      st.textContent = "Updated " + new Date(result.meta.processedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      st.style.color = "var(--gold)";
+    }
+    const summary = `Last cycle: ${dec.length} symbol(s) · ${buys} BUY · ${sells} SELL · ${waits} WAIT. Engine checks freshness, 4H+1H trend, structure, 15m pattern, 5m confirm, S/R, volume, flow, volatility, and R:R before any tradeable decision.`;
+    if ($("auto-agent-summary")) $("auto-agent-summary").textContent = summary;
+
+    const board = $("auto-agent-board");
+    if (board) {
+      board.innerHTML = dec.map(d => {
+        const sideLab = d.side === "BUY" ? "▲ BUY" : d.side === "SELL" ? "▼ SELL" : "WAIT";
+        const cls = d.side === "BUY" ? "up" : d.side === "SELL" ? "down" : "mu";
+        const conf = d.side === "WAIT" ? "—" : d.confidence;
+        const why = d.side === "WAIT"
+          ? (d.rejectReasons || []).slice(0, 3).join(" · ") || "no setup"
+          : (d.reasons || []).slice(0, 4).join(" · ");
+        const levels = d.side !== "WAIT" && d.entry
+          ? ` · entry ${fmt(d.entry, d.entry >= 100 ? 2 : 4)} SL ${fmt(d.sl, d.sl >= 100 ? 2 : 4)} TP ${fmt(d.tp1, d.tp1 >= 100 ? 2 : 4)}${d.rr ? " R:R " + d.rr.toFixed(2) : ""}`
+          : "";
+        const struct = d.structure || {};
+        const structLine = [struct.label, struct.pattern15m, struct.confirm5m ? "5m✓" : null].filter(Boolean).join(" · ");
+        return `<div style="display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start">
+          <span class="${cls}" style="font-weight:800;font-size:12px;min-width:64px">${sideLab}</span>
+          <div style="min-width:0">
+            <div style="font-weight:650">${esc(d.n)}${structLine ? " · " + esc(structLine) : ""}${levels}</div>
+            <div class="mu" style="font-size:12px;margin-top:3px">${esc(why)}</div>
+          </div>
+          <span class="tag">${conf}</span>
+        </div>`;
+      }).join("");
+    }
   }
 
   /* ==========================================================================
@@ -4094,6 +4701,23 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   }
 
   // Agent controls
+  $("btn-auto-scan") && ($("btn-auto-scan").onclick = async () => {
+    const btn = $("btn-auto-scan");
+    if (btn) btn.disabled = true;
+    try {
+      const r = await runAutonomousAgentAsync(ALL.map(m => m.s), true);
+      renderAutonomousAgent();
+      renderAgentTrace();
+      evaluate();
+      const tradeable = (r && r.decisions || []).filter(d => d.side === "BUY" || d.side === "SELL").length;
+      toast(tradeable ? `Autonomous scan · ${tradeable} tradeable decision(s)` : "Autonomous scan · no tradeable setups (WAIT)");
+    } catch (e) {
+      toast("Autonomous scan failed — check console", "err");
+      console.warn(e);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
   $("btn-pat-scan") && ($("btn-pat-scan").onclick = () => {
     try { if (typeof scanPatterns === "function") scanPatterns(); } catch {}
     runPatternAgent();
@@ -4109,7 +4733,13 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   setInterval(() => {
     if (document.hidden) return;
-    if (isTab("agents")) { runPatternAgent(); runNewsAgent(); }
+    if (isTab("agents")) {
+      try { runAutonomousAgent(MARKETS[state.page].map(m => m.s)); } catch {}
+      renderAutonomousAgent();
+      renderAgentTrace();
+      runPatternAgent();
+      runNewsAgent();
+    }
   }, 30000);
 
   /* ==========================================================================
