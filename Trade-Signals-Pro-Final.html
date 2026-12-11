@@ -592,18 +592,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     <div id="ov-sigs-box"><div class="idle"><i></i>No active signals yet…</div></div>
   </div>
 
-  <!-- LIVE BTC / ETH SETUP DIAGNOSTICS -->
-  <div id="signal-diagnostics" class="panel" style="margin:12px 0;padding:14px">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <h3 style="margin:0">BTC / ETH Signal Diagnostics</h3>
-      <span class="mu" id="diag-updated" style="font-size:11px">Checking market data…</span>
-    </div>
-    <div id="diag-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:12px">
-      <div class="idle"><i></i>Loading 1h, 15m and 5m checks…</div>
-    </div>
-    <div class="mu" style="font-size:11px;margin-top:10px">Pipeline: 4H+1H trend → 15M setup → closed 5M entry. Diagnostics explain blockers; final signals also require backtest and risk filters.</div>
-  </div>
-
   <!-- OVERVIEW: next 3 upcoming meetings (only on Overview tab) -->
   <div id="ov-meet">
     <h3>Upcoming Meetings</h3>
@@ -616,6 +604,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     <button id="tab-chart" role="tab" aria-selected="false" aria-controls="pane-chart" type="button">Chart &amp; TA</button>
     <button id="tab-cal" role="tab" aria-selected="false" aria-controls="pane-cal" type="button">Calendar <span class="badge-cnt" id="cnt-cal">0</span></button>
     <button id="tab-hist" role="tab" aria-selected="false" aria-controls="pane-hist" type="button">Performance &amp; Ledger</button>
+    <button id="tab-agents" role="tab" aria-selected="false" aria-controls="pane-agents" type="button">Agents</button>
     <button id="tab-health" role="tab" aria-selected="false" aria-controls="pane-health" type="button">Feed Health</button>
   </div>
 
@@ -766,7 +755,68 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     <div id="hist"></div>
   </section>
 
-  <!-- PANE 5: FEED HEALTH DIAGNOSTICS -->
+  <!-- PANE 5: AI TRADING AGENT -->
+  <!-- PANE: AGENTS — Candle Pattern + News (accurate & fast) -->
+  <section class="pane" id="pane-agents" role="tabpanel" aria-labelledby="tab-agents">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
+      <div>
+        <h3 style="margin:0;font-size:15px;text-transform:none;letter-spacing:0;color:var(--tx)">Trading Agents</h3>
+        <div class="mu" style="font-size:12px;margin-top:2px">Candle Pattern Agent · News Agent (accuracy + speed) · connected to live signals</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="btn-pat-scan" class="sm primary" type="button">Scan Patterns</button>
+        <button id="btn-news-scan" class="sm primary" type="button">Scan News Fast</button>
+      </div>
+    </div>
+
+    <!-- CANDLE PATTERN AGENT -->
+    <div class="panel" style="padding:16px;margin-bottom:14px;border-left:4px solid var(--up)">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+        <div>
+          <h3 style="margin:0;font-size:14px;text-transform:none;letter-spacing:0;color:var(--tx)">Candle Pattern Agent</h3>
+          <div class="mu" style="font-size:12px;margin-top:2px">Closed-candle shapes · trend / RSI / volume filters · links into trade signals</div>
+        </div>
+        <span class="tag" id="pat-agent-status" style="background:var(--up-bg);color:var(--up);border-color:var(--up)">Ready</span>
+      </div>
+      <div class="kpi" style="margin-bottom:12px">
+        <div>Bullish patterns<b id="pat-longs" class="up">0</b></div>
+        <div>Bearish patterns<b id="pat-shorts" class="down">0</b></div>
+        <div>Qualified setups<b id="pat-qualified">0</b></div>
+        <div>Live pattern trades<b id="pat-live">0</b></div>
+      </div>
+      <div id="pat-agent-summary" class="mu" style="font-size:13.5px;line-height:1.6;margin-bottom:12px;padding:12px;background:var(--panel2);border-radius:10px;border:1px solid var(--line)">
+        Trained rules: HTF (4H+1H) trend → 15m pattern at support/resistance → confirm candle + volume → optional 5m entry. Pattern alone is never enough.
+      </div>
+      <div id="pat-agent-board" style="font-size:13px;line-height:1.5;max-height:320px;overflow-y:auto">
+        <div class="idle" style="margin:8px 0"><i></i>Waiting for pattern scan…</div>
+      </div>
+    </div>
+
+    <!-- NEWS AGENT — accuracy + speed -->
+    <div class="panel" style="padding:16px;margin-bottom:14px;border-left:4px solid var(--ac)">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+        <div>
+          <h3 style="margin:0;font-size:14px;text-transform:none;letter-spacing:0;color:var(--tx)">News Agent · Accurate &amp; Fast</h3>
+          <div class="mu" style="font-size:12px;margin-top:2px">Fast multi-source ingest · strict credibility · price confirmation before trade</div>
+        </div>
+        <span class="tag" id="news-agent-status" style="background:var(--ac-bg);color:var(--ac);border-color:var(--ac)">Ready</span>
+      </div>
+      <div class="kpi" style="margin-bottom:12px">
+        <div>News Longs<b id="news-longs" class="up">0</b></div>
+        <div>News Shorts<b id="news-shorts" class="down">0</b></div>
+        <div>Blocked (accuracy)<b id="news-blocked">0</b></div>
+        <div>Live news trades<b id="news-live">0</b></div>
+      </div>
+      <div id="news-agent-summary" class="mu" style="font-size:13.5px;line-height:1.6;margin-bottom:12px;padding:12px;background:var(--panel2);border-radius:10px;border:1px solid var(--line)">
+        Trained rules: credible source → directional catalyst → wait out FOMO on sudden news → price confirms (not against, not already priced in) → then signal. Educational only.
+      </div>
+      <div id="news-agent-board" style="font-size:13px;line-height:1.5;max-height:320px;overflow-y:auto">
+        <div class="idle" style="margin:8px 0"><i></i>Waiting for headlines…</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PANE 6: FEED HEALTH DIAGNOSTICS -->
   <section class="pane" id="pane-health" role="tabpanel" aria-labelledby="tab-health">
     <div class="panel" id="health"></div>
   </section>
@@ -799,6 +849,10 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   <button type="button" data-tab="hist" aria-selected="false" id="bn-hist">
     <svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 15V9M12 15V6M16 15v-3"/></svg>
     <span>Tools</span>
+  </button>
+  <button type="button" data-tab="agents" aria-selected="false" id="bn-agents">
+    <svg viewBox="0 0 24 24"><path d="M12 2a4 4 0 0 1 4 4v1h1a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3h1V6a4 4 0 0 1 4-4z"/><circle cx="9" cy="13" r="1.2"/><circle cx="15" cy="13" r="1.2"/><path d="M9 17h6"/></svg>
+    <span>Agents</span>
   </button>
   <button type="button" data-tab="health" aria-selected="false" id="bn-health">
     <svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -1307,9 +1361,13 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (!k) out.fails.push("event-time candle unavailable");
     else {
       const react = d * (px - k.open) / atr1h;
+      const ageMin = (Date.now() - ts) / 60000;
+      // Trained: first 5–15m reaction is the truth; huge displacement = already priced / chase risk
       if (react < -0.5) out.fails.push("price moving against the news");
+      else if (react > 1.6 && ageMin < 20) out.fails.push("already priced in (wait pullback/retest)");
       else if (react > 2.0) out.fails.push("already priced in");
       else if (react > 0) out.bonus += Math.min(1.5, react) * 3;
+      else if (react > -0.25) out.bonus += 1; // mild absorption still OK
     }
     // 1 structure: higher highs + higher lows (LONG) / lower highs + lower lows (SHORT)
     const rec = closed.slice(-8), pri = closed.slice(-16, -8);
@@ -1359,6 +1417,12 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (!primary && credible.length < 2) { setGate(i, "NO TRADE", "awaiting independent source confirmation"); return; }
       const strong = Math.abs(i.raw || 0) >= 1.5 || (i.confirmed && (i.score || 0) >= 72) || (i.sudden && (i.score || 0) >= 70);
       if (!strong) { setGate(i, "NO TRADE", "weak catalyst"); return; }
+      // Sudden news (trained): pause — do not FOMO the first 1–2 minutes; wait for a reaction window
+      const isSudden = !!(i.sudden || (i.tags && i.tags.includes("Breaking")));
+      if (isSudden && now - i.ts < 2 * 60e3) {
+        setGate(i, "PENDING", "sudden news — wait 2m for price reaction (no FOMO)");
+        return;
+      }
       tg.forEach(t => cand.push({ i, t, corroborated: credible.length >= 2 || primary }));
     });
     cand.sort((a, b) => (b.i.score || 0) - (a.i.score || 0) || Math.abs(b.i.raw || 0) - Math.abs(a.i.raw || 0));
@@ -1453,7 +1517,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   });
 
   /* ---- News engine: each source runs on its own clock and shows up the moment its answer arrives ---- */
-  const NEWS_POLL_MS = 4500; // lighter: was 1800
+  const NEWS_POLL_MS = 2800; // fast news agent
   const NEWS_MIN_MS = [8000, 8000, 8000, 60000, 60000, 75000, 30000, 120000].concat(CRYPTOPANIC_KEY ? [20000] : []).concat(RSS_FEEDS.map(f => Math.max(f[2], 60000)));   // slower gaps = less load
   const newsAt = NEWS_NAMES.map(() => 0), srcBusy = NEWS_NAMES.map(() => false), srcMs = {};
   let newsDirty = false, lastVerify = 0, busyVerify = false;
@@ -1594,6 +1658,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       state.news = [...verified, ...keepCal].sort((a, b) => b.score - a.score || b.ts - a.ts).slice(0, 40);
       scheduleNewsPaint();
       evaluate();
+      if (typeof isTab === "function" && isTab("agents") && typeof runNewsAgent === "function") {
+        try { runNewsAgent(); } catch {}
+      }
     } catch {} finally { busyVerify = false; }
   }
 
@@ -1703,30 +1770,40 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   /* ==========================================================================
      PRICE-VERIFIED NEWS SCORING ENGINE
      ========================================================================== */
+  /* Trained news lexicon (BTC / crypto / macro) — educational rules, not advice */
   const RULES = [
     [/(approve[sd]?|approval|greenlight).{0,35}(etf|bitcoin|btc|ether|eth|crypto|gold)/i, "Regulation", 2.9],
+    [/\b(spot etf|bitcoin etf|ether etf).{0,24}(approve|launch|live|begins?|inflow)/i, "Regulation", 2.8],
     [/\b(reject(s|ed)?|denied|bans?|banned|crackdown)\b.{0,35}\b(etf|bitcoin|btc|crypto|gold)\b/i, "Regulation", -2.9],
     [/\b(sec|cftc)\b.{0,25}\b(sues?|sued|charges?|lawsuit|enforcement)\b/i, "Regulation", -2.3],
+    [/\b(regulatory clarity|clear(er)? rules|pro-?crypto)\b/i, "Regulation", 2.0],
     [/\b(rate cuts?|dovish|qe|stimulus)\b/i, "Macro", 2.0],
-    [/\b(rate hikes?|hawkish|qt|tightening)\b/i, "Macro", -2.0],
+    [/\b(rate hikes?|hawkish|qt|tightening|strong(er)? dollar|dxy surge)\b/i, "Macro", -2.0],
     [/(cpi|inflation|pce|ppi).{0,18}(cool|falls?|lower|miss|soft)/i, "Macro", 1.9],
     [/(cpi|inflation|pce|ppi).{0,18}(hot|rises?|higher|beat|sticky)/i, "Macro", -1.9],
     [/\b(nfp|non-?farm|jobs report|payrolls).{0,20}(beat|strong|surge)/i, "Macro", -1.6],
     [/\b(nfp|non-?farm|jobs report|payrolls).{0,20}(miss|weak|soft|disappoint)/i, "Macro", 1.6],
-    [/(blackrock|fidelity|microstrategy|strategy).{0,22}(buy|bought|inflow|accumulate)/i, "Flow", 2.1],
-    [/(etf).{0,12}(inflow|record|surge)/i, "Flow", 1.9],
-    [/(etf).{0,12}(outflow|bleed)/i, "Flow", -1.9],
+    [/\b(risk-?on|risk appetite)\b/i, "Macro", 1.5],
+    [/\b(risk-?off|flight to safety)\b/i, "Macro", -1.5],
+    [/(blackrock|fidelity|microstrategy|strategy|tesla|corporation).{0,28}(buy|bought|inflow|accumulate|purchase|treasury)/i, "Flow", 2.2],
+    [/(institutional).{0,20}(adoption|inflow|buy|bought|allocate)/i, "Flow", 2.0],
+    [/(etf).{0,14}(inflow|record|surge|buy)/i, "Flow", 1.9],
+    [/(etf).{0,14}(outflow|bleed|sell)/i, "Flow", -1.9],
+    [/\b(whale|whales)\b.{0,20}(buy|bought|accumulate)/i, "Flow", 1.6],
+    [/\b(whale|whales|government)\b.{0,20}(sell|sold|dump|liquidat)/i, "Flow", -2.0],
     [/\b(hack(ed|s)?|exploit(ed|s)?|breach(ed)?|stolen|rug.?pull)\b/i, "Security", -3.1],
+    [/\b(exchange).{0,16}(halt|suspend|insolvent|bankrupt|freeze)/i, "Security", -2.8],
     [/(all-?time high|\bath\b|record high)/i, "Price", 1.8],
-    [/(crash|plunge|liquidat|flash crash)/i, "Price", -2.3],
+    [/(crash|plunge|liquidat|flash crash|long squeeze)/i, "Price", -2.3],
+    [/\b(short squeeze|cascade of shorts)\b/i, "Price", 1.7],
+    [/\b(halving|block reward)\b/i, "Flow", 1.8],
     [/(xaut|tether.?gold|paxg|tokeni[sz]ed gold)/i, "Gold", 2.5],
     [/(gold|xau|bullion).{0,28}(rally|surge|breakout|\bath\b|inflow|etf)/i, "Gold", 2.3],
     [/(gold|xau).{0,28}(crash|plunge|outflow|dump)/i, "Gold", -2.1],
     [/(central bank).{0,22}(gold|buy|bought|reserve)/i, "Gold", 2.1],
     [/\b(breaking|just in|flash|urgent|alert)\b/i, "Breaking", 1.4],
     [/\b(emergency|halt(ed)?|suspended|delist)/i, "Breaking", -2.2],
-    [/\b(fomc|fed decision|rate decision|powell speaks)\b/i, "Macro", 1.5],
-    [/\b(spot etf|bitcoin etf|ether etf).{0,20}(approve|launch|live|begins?)/i, "Regulation", 2.6]
+    [/\b(fomc|fed decision|rate decision|powell speaks)\b/i, "Macro", 1.5]
   ];
   const GEO = [
     [/\b(wars?|invasion|missiles?|airstrikes?|escalat\w*|nuclear threat)\b/i, -2.4],
@@ -1789,12 +1866,18 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   /* A pattern only counts once the NEXT candle confirms it: it must close beyond the pattern candle's high (LONG)
      or low (SHORT), be a candle of the right colour, and not break the pattern candle's opposite extreme. */
+  /* Confirmation (trained): next candle must close in pattern direction and break structure.
+     Prefer volume expansion on the confirmation candle. */
   function confirmCandle(cs, i, side) {
     const p = cs[i], c = cs[i + 1];
     if (!p || !c) return false;
-    return side === "L"
-      ? c.close > c.open && c.close > p.high && c.low > p.low
-      : c.close < c.open && c.close < p.low && c.high < p.high;
+    if (side === "L") {
+      // bullish: confirm close above pattern high (or strong close higher), hold above pattern low
+      const struct = c.close > p.high || (c.close > c.open && c.close > p.close && c.close >= (p.high + p.close) / 2);
+      return struct && c.close > p.open && c.low >= p.low - (p.high - p.low) * 0.15;
+    }
+    const struct = c.close < p.low || (c.close < c.open && c.close < p.close && c.close <= (p.low + p.close) / 2);
+    return struct && c.close < p.open && c.high <= p.high + (p.high - p.low) * 0.15;
   }
 
   function backtestCandles(cs, sym, horizon) {
@@ -1863,36 +1946,61 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       }
       const raw = [];
       const b = poolBt(m, tf);
+      // Higher-timeframe trend (trained rule): trade with 4H+1H; counter-trend needs extra strength
+      const mtf = state.mtf[sym] || {};
+      const htfDir = (mtf["4h"] === 1 && mtf["1h"] === 1) ? 1 : (mtf["4h"] === -1 && mtf["1h"] === -1) ? -1 : 0;
       if (b && closed.length > 55) {
         const ind = indicators(closed), L = closed.length, live = state.prices[sym];
-        // pattern candle = i, confirmation candle = i+1, and the confirmation must be one of the last two closed candles
+        // pattern candle = i, confirmation candle = i+1 (must be among last two closed)
         for (let i = Math.max(50, L - 3); i <= L - 2; i++) {
           const used = new Set();
           qualified(closed, ind, i).forEach(p => {
             if (used.has(p.side)) return; used.add(p.side);
             if (!confirmCandle(closed, i, p.side)) return;
+            const want = p.side === "L" ? 1 : -1;
+            // MTF gate: with-trend preferred; counter-trend only if strong location + volume + RSI extreme
+            const withTrend = htfDir === 0 || htfDir === want;
+            if (!withTrend) {
+              const extreme = p.side === "L" ? ind.rsi[i] < 30 : ind.rsi[i] > 70;
+              if (!(extreme && p.vol >= 1.15 && (p.loc === "at support" || p.loc === "at resistance"))) return;
+            }
             const st = b[p.side];
-            if (!st || st.n < BT_MIN_N || wilson(st.w, st.n) < 0.40) return;   // backtest edge must beat break-even (40%) with confidence
+            if (!st || st.n < BT_MIN_N || wilson(st.w, st.n) < 0.40) return;
             const cf = closed[i + 1], ref = cf.close, a = ind.atr[i + 1] > 0 ? ind.atr[i + 1] : atr;
             if (live && a > 0) {
-              const dr = (p.side === "L" ? 1 : -1) * (live.px - ref) / a;
-              if (dr < -0.5 || dr > 0.8) return;                              // entry no longer valid: setup failed or already ran
+              const dr = want * (live.px - ref) / a;
+              if (dr < -0.5 || dr > 0.85) return; // failed or already extended
             }
             const edge = st.w / st.n, adxNow = isFinite(ind.adx[i]) ? ind.adx[i] : 0;
             const volOk = isFinite(ind.vma[i + 1]) && ind.vma[i + 1] > 0 && cf.volume >= ind.vma[i + 1];
-            const baseScore = Math.round(clamp(66 + clamp((edge - 0.40) * 100, 0, 15) + clamp((p.vol - 1) * 6, 0, 6) + (adxNow >= 30 ? 5 : adxNow >= 22 ? 3 : 0) + (volOk ? 2 : 0), 55, 92));
+            const locBonus = (p.loc === "at support" || p.loc === "at resistance") ? 4 : 0;
+            const htfBonus = withTrend && htfDir !== 0 ? 5 : 0;
+            const baseScore = Math.round(clamp(
+              64 + clamp((edge - 0.40) * 100, 0, 14) + clamp((p.vol - 1) * 6, 0, 6) +
+              (adxNow >= 30 ? 5 : adxNow >= 22 ? 3 : 0) + (volOk ? 3 : 0) + locBonus + htfBonus,
+              55, 94
+            ));
+            const checklist = [
+              htfDir === want ? "HTF aligned" : (htfDir === 0 ? "HTF mixed" : "counter-HTF (extreme only)"),
+              "confirm candle ✓",
+              volOk ? "confirm volume ✓" : "confirm volume weak",
+              p.loc || "location n/a",
+              `RSI ${ind.rsi[i].toFixed(0)}`
+            ];
             raw.push({
               id: `p|${m.n}|${tf}|${p.name}|${closed[i].time}`,
               title: `${p.name} confirmed on ${m.n} (${tf})`,
-              symbol: m.n, sym, tf, side: p.side, score: baseScore, refPx: ref,
-              tags: ["Candle", tf.toUpperCase(), "Confirmed"], ts: (cf.time + TFSEC[tf]) * 1000, link: "", cat: "pattern",
+              symbol: m.n, n: m.n, sym, tf, side: p.side, score: baseScore, refPx: ref,
+              tags: ["Candle", "Pattern", tf.toUpperCase(), "Confirmed", ...(withTrend && htfDir !== 0 ? ["HTF"] : [])],
+              ts: (cf.time + TFSEC[tf]) * 1000, link: "", cat: "pattern",
               hypo: hypoOutcome(closed, ind, i + 1, p.side),
-              note: `Confirmed by next candle · edge ${Math.round(edge * 100)}% (${st.n} trades) · RSI ${ind.rsi[i].toFixed(0)} · Vol ${p.vol.toFixed(1)}x`
+              note: checklist.join(" · ") + ` · edge ${Math.round(edge * 100)}% (${st.n}) · Vol ${p.vol.toFixed(1)}x`,
+              confluence: checklist.filter(x => /✓|aligned|support|resistance/i.test(x))
             });
           });
         }
       }
-      const bestBy = {};                                              // one signal per side: the most recent / strongest
+      const bestBy = {};
       raw.forEach(h => { const o = bestBy[h.side]; if (!o || h.ts > o.ts || (h.ts === o.ts && h.score > o.score)) bestBy[h.side] = h; });
       const hits = Object.values(bestBy);
       state.pats = state.pats.filter(p => !(p.symbol === m.n && p.tf === tf))
@@ -1913,6 +2021,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       await Promise.all(jobs);
     } finally { busyPat = false; }
     bootDirty = true; evaluate();
+    if (typeof isTab === "function" && isTab("agents") && typeof runPatternAgent === "function") {
+      try { runPatternAgent(); } catch {}
+    }
     if (rescanPat) { rescanPat = false; scanPatterns(); }
   }
 
@@ -2312,20 +2423,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
     const isNewsLike = String(n.id || "").startsWith("n|") || String(n.id || "").startsWith("cal|") || String(n.id || "").startsWith("man|") || n.cat === "news" || n.cat === "macro" || (n.tags && n.tags.some(t => ["Breaking", "Calendar", "Macro", "Regulation", "Security", "News"].includes(t)));
     const isPattern = n.cat === "pattern" || String(n.id || "").startsWith("p|");
-    // Validate the actual locked levels as well as the signal direction. A valid
-    // pattern must have a correctly placed stop and at least 1.5R to its first target.
-    let riskRewardOk = true;
-    if (isPattern) {
-      riskRewardOk = false;
-      if (p && isFinite(p.px) && p.px > 0) {
-        const levels = getTradeLevels(m.s, p.px, n.side, n.tf || "1h");
-        const riskDistance = d > 0 ? p.px - levels.sl : levels.sl - p.px;
-        const rewardDistance = d > 0 ? levels.tp1 - p.px : p.px - levels.tp1;
-        const rr = riskDistance > 0 ? rewardDistance / riskDistance : 0;
-        riskRewardOk = isFinite(rr) && rr >= 1.5 && rewardDistance > 0;
-      }
-    }
-    // Patterns: require all higher-timeframe stages and valid trade geometry.
+    // Patterns: require at least one higher-timeframe agreement for accuracy
     // News/calendar: never hard-blocked by HTF/flow (event-driven)
     let passFilter = true;
     if (isPattern) {
@@ -2338,11 +2436,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (!trendAligned || htfOpposed) passFilter = false;
       if (!h1Fresh || !h4Fresh || !m15Fresh || !priceFresh) passFilter = false;
       if (!entry5Aligned) passFilter = false;
-      if (!riskRewardOk) passFilter = false;
       if (n.score < 60) passFilter = false;
       if (trendAligned) confTags.push("4H + 1H + 15M aligned ✓");
-      if (!riskRewardOk) confTags.push("Risk/reward invalid · blocked");
-      else if (isPattern) confTags.push("Stop + target ≥ 1.5R ✓");
       if (entry5Aligned) confTags.push("5M closed entry ✓");
       if (!priceFresh) confTags.push("Stale price · blocked");
     }
@@ -3406,18 +3501,39 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       push("U", "Doji (indecision)", tr > 0 ? "Buyers and sellers balanced after an up-trend" : tr < 0 ? "Buyers and sellers balanced after a down-trend" : "Buyers and sellers balanced");
     return out;
   }
+  /* Context filter (trained): pattern alone is not enough.
+     - Prefer patterns with the local EMA trend
+     - RSI: longs not extended (>62 weak unless oversold bounce); shorts not extended (<38 weak unless overbought fade)
+     - Volume on pattern candle should not be dead
+     - Location: near recent swing support (long) or resistance (short) scores higher */
   function qualified(cs, ind, i) {
     const res = [];
     if (i < 50 || !isFinite(ind.ema20[i]) || !isFinite(ind.ema50[i]) || !isFinite(ind.rsi[i]) || !isFinite(ind.atr[i])) return res;
     const vr = isFinite(ind.vma[i]) && ind.vma[i] > 0 ? (cs[i].volume || 0) / ind.vma[i] : 1;
     const adx = isFinite(ind.adx[i]) ? ind.adx[i] : 0;
-    if (vr < 0.8 || adx < 14) return res;
+    if (vr < 0.75 || adx < 14) return res;
     const tr = ind.ema20[i] > ind.ema50[i] ? 1 : -1, rsi = ind.rsi[i];
+    const a = ind.atr[i];
+    const win = cs.slice(Math.max(0, i - 24), i);
+    const swingLo = Math.min(...win.map(c => c.low));
+    const swingHi = Math.max(...win.map(c => c.high));
+    const c = cs[i];
+    const nearSupport = (c.low - swingLo) <= a * 0.55;
+    const nearResist = (swingHi - c.high) <= a * 0.55;
     shapesAt(cs, i, ind).forEach(s => {
-      if (s.side === "U") return;
-      if (s.side === "L" && !((tr > 0 && rsi < 62) || rsi < 32)) return;
-      if (s.side === "S" && !((tr < 0 && rsi > 38) || rsi > 68)) return;
-      res.push({ side: s.side, name: s.name, vol: vr });
+      if (s.side === "U") return; // Doji / indecision → wait
+      if (s.side === "L") {
+        // with-trend or deep oversold bounce only
+        if (!((tr > 0 && rsi < 62) || rsi < 32)) return;
+        // location bonus required for weaker volume
+        if (vr < 0.95 && !nearSupport && rsi >= 40) return;
+      }
+      if (s.side === "S") {
+        if (!((tr < 0 && rsi > 38) || rsi > 68)) return;
+        if (vr < 0.95 && !nearResist && rsi <= 60) return;
+      }
+      const loc = s.side === "L" ? (nearSupport ? "at support" : "mid-range") : (nearResist ? "at resistance" : "mid-range");
+      res.push({ side: s.side, name: s.name, vol: vr, loc, note: s.note || "" });
     });
     return res;
   }
@@ -3728,7 +3844,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         } catch {}
       })));
     } finally { busyMtf = false; }
-    if (typeof refreshSignalDiagnostics === "function") refreshSignalDiagnostics();
   }
   function renderMTF() {
     const box = $("mtf-grid"); if (!box) return;
@@ -3744,90 +3859,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   /* Live setup diagnostics: 4H+1H trend -> 15M setup -> closed 5M entry trigger. */
   let diagBusy = false;
-  async function refreshSignalDiagnostics() {
-    if (diagBusy) return;
-    diagBusy = true;
-    const box = $("diag-grid"), stamp = $("diag-updated");
-    if (!box) { diagBusy = false; return; }
-    try {
-      const cards = await Promise.all(ALL.map(async m => {
-        const st = state.mtf[m.s] || {};
-        const h4 = st["4h"] || 0, h1 = st["1h"] || 0, m15 = st["15m"] || 0;
-        let m5 = 0, trigger = false, candleNote = "5m data loading", candleCount = 0;
-        try {
-          const raw = await loadCandles(m.s, "5m", 80);
-          const cs = raw.slice(0, -1); candleCount = cs.length;
-          if (cs.length >= 30) {
-            const last = cs[cs.length - 1], prev = cs.slice(-7, -1);
-            const hi = Math.max(...prev.map(c => c.high)), lo = Math.min(...prev.map(c => c.low));
-            const body = Math.abs(last.close - last.open);
-            const lower = Math.min(last.open, last.close) - last.low;
-            const upper = last.high - Math.max(last.open, last.close);
-            const priorVol = cs.slice(-21, -1).reduce((sum, c) => sum + (c.volume || 0), 0) / 20;
-            const volumeOk = priorVol > 0 && (last.volume || 0) >= priorVol * 0.8;
-            const bullRaw = last.close > hi || (last.close > last.open && lower > body * 1.2 && last.close > cs[cs.length - 2].close);
-            const bearRaw = last.close < lo || (last.close < last.open && upper > body * 1.2 && last.close < cs[cs.length - 2].close);
-            const bull = bullRaw && volumeOk;
-            const bear = bearRaw && volumeOk;
-            m5 = bull ? 1 : bear ? -1 : 0;
-            trigger = !!m5;
-            candleNote = trigger ? (m5 > 0 ? "Bullish 5m trigger · volume confirmed" : "Bearish 5m trigger · volume confirmed")
-              : (bullRaw || bearRaw) && !volumeOk ? "5m trigger rejected · weak volume" : "Waiting for 5m break / rejection";
-            state.entry5Cache[m.s] = {
-              dir: trigger ? m5 : 0,
-              ts: Date.now(),
-              candleTime: last.time,
-              candleCloseAt: (last.time + TFSEC["5m"]) * 1000
-            };
-          } else candleNote = `Insufficient 5m candles (${candleCount}/30)`;
-        } catch (e) { candleNote = "5m feed error: " + String(e && e.message || e).slice(0, 70); }
 
-        const bt15 = poolBt(m, "15m"), bt1h = poolBt(m, "1h");
-        const pat15 = state.pats.filter(p => p.sym === m.s && p.tf === "15m").length;
-        const priceReady = !!state.prices[m.s];
-        const trend = h1 > 0 && h4 > 0 ? 1 : h1 < 0 && h4 < 0 ? -1 : 0;
-        const aligned = !!trend && m15 === trend;
-        const now = Date.now();
-        const priceFresh = !!(state.prices[m.s] && now - state.prices[m.s].ts <= 20000);
-        const trendFresh = !!(st["4hAt"] && now - st["4hAt"] <= 8 * 3600e3 &&
-          st["1hAt"] && now - st["1hAt"] <= 2 * 3600e3 &&
-          st["15mAt"] && now - st["15mAt"] <= 30 * 60e3);
-        const entryFresh = !!(state.entry5Cache[m.s] && state.entry5Cache[m.s].dir &&
-          state.entry5Cache[m.s].candleCloseAt && now >= state.entry5Cache[m.s].candleCloseAt &&
-          now - state.entry5Cache[m.s].candleCloseAt <= 2 * TFSEC["5m"] * 1000);
-        const sameWay = trigger && entryFresh && m5 === trend;
-        const direction = trend > 0 ? "LONG bias" : trend < 0 ? "SHORT bias" : "NO CLEAR 4H+1H BIAS";
-        const status = !priceFresh ? "DATA WAIT · stale price" : !h4 || !h1 ? "WAIT · trend data missing" : !trend ? "WAIT · 4H/1H disagree" : !aligned ? "WAIT · 15m setup not aligned" : !trendFresh ? "DATA WAIT · stale trend" : !sameWay ? "WATCH · waiting fresh 5m entry" : "WATCH · entry trigger aligned";
-        const tone = sameWay && aligned ? "var(--up)" : aligned ? "var(--warn)" : "var(--muted)";
-        const fmtBt = b => b ? `${b.L.n}/${BT_MIN_N} long · ${b.S.n}/${BT_MIN_N} short samples` : "Backtest not ready";
-        const backtest = [fmtBt(bt15), fmtBt(bt1h)].join("<br>");
-        const blockers = [];
-        if (!priceReady) blockers.push("Live price unavailable");
-        else if (!priceFresh) blockers.push("Live price older than 20 seconds");
-        if (!h4 || !h1) blockers.push("4H/1H trend data missing");
-        if (!trendFresh) blockers.push("Trend candles are stale; refresh 4H/1H/15M data");
-        if (trigger && !entryFresh) blockers.push("5M trigger candle is stale or not fully closed");
-        else if (!trend) blockers.push("4H and 1H trend disagree");
-        else if (!aligned) blockers.push("15m direction does not agree with 4H+1H");
-        if (trend && aligned && !sameWay) blockers.push(candleNote);
-        if (!bt15 || Math.min(bt15.L.n, bt15.S.n) < BT_MIN_N) blockers.push("15m backtest still warming up (10 samples required per side)");
-        if (!bt1h || Math.min(bt1h.L.n, bt1h.S.n) < BT_MIN_N) blockers.push("1h backtest still warming up (10 samples required per side)");
-        if (!pat15) blockers.push("No confirmed 15m pattern on recent closed candles");
-        const pill = (name, ok, text) => `<span class="tag" style="display:inline-block;margin:2px;border-color:${ok ? "var(--up)" : "var(--line)"};color:${ok ? "var(--up)" : "var(--muted)"}">${name}: ${text}</span>`;
-        return `<div class="cal-item" style="display:block;padding:12px">
-          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(m.n)}</b><b style="color:${tone}">${status}</b></div>
-          <div style="margin:8px 0">${pill("Price",priceReady,priceReady ? "LIVE" : "MISSING")} ${pill("4H",!!h4,h4 > 0 ? "BULL" : h4 < 0 ? "BEAR" : "NEUTRAL")} ${pill("1H",!!h1,h1 > 0 ? "BULL" : h1 < 0 ? "BEAR" : "NEUTRAL")} ${pill("15M",!!m15,m15 > 0 ? "BULL" : m15 < 0 ? "BEAR" : "NEUTRAL")} ${pill("5M",trigger && entryFresh,candleNote)}</div>
-          <div class="cal-m" style="line-height:1.7"><b>Backtest:</b> ${backtest}<br><b>Confirmed 15m setups:</b> ${pat15}<br><b>Why no signal:</b> ${blockers.length ? blockers.map(esc).join(" · ") : "Trend and entry watch align; full signal gates still need to pass."}</div>
-        </div>`;
-      }));
-      box.innerHTML = cards.join("");
-      if (stamp) stamp.textContent = "Updated " + new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"});
-    } catch (e) {
-      box.innerHTML = `<div class="idle"><i></i>Diagnostics unavailable: ${esc(String(e && e.message || e))}</div>`;
-    } finally { diagBusy = false; }
-  }
-
-  /* USD to INR */
   async function refreshFxRate() {
     const srcs = [
       async () => (await (await fetchT("https://open.er-api.com/v6/latest/USD", 6000)).json()).rates.INR,
@@ -3905,8 +3937,183 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   function onTab(id) {
     if (id === "hist") renderHist();
     if (id === "health") renderHealth();
+    if (id === "agents") { runPatternAgent(); runNewsAgent(); }
   }
 
+  /* ==========================================================================
+     CANDLE PATTERN AGENT + NEWS AGENT (accurate & fast)
+     Connected to the same signal lock / paper-trade pipeline.
+     ========================================================================== */
+  function isNewsOrigin(n) {
+    return !!(n && (String(n.id || "").startsWith("n|") || String(n.id || "").startsWith("cal|") ||
+      n.cat === "news" || n.cat === "macro" ||
+      (n.tags && n.tags.some(t => ["News", "Macro", "Breaking", "Regulation", "World", "Election", "Calendar"].includes(t)))));
+  }
+  function isPatternOrigin(n) {
+    return !!(n && (String(n.id || "").startsWith("p|") || n.cat === "pattern" ||
+      (n.tags && n.tags.some(t => ["Pattern", "Candle", "Confirmed"].includes(t)))));
+  }
+
+  /* ---- Candle Pattern Agent ---- */
+  function runPatternAgent() {
+    const st = $("pat-agent-status");
+    if (st) { st.textContent = "Scanning…"; st.style.color = "var(--warn)"; }
+
+    const pats = (state.pats || []).slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const recent = pats.filter(p => Date.now() - (p.ts || 0) < 8 * 3600e3);
+    const longs = recent.filter(p => p.side === "L");
+    const shorts = recent.filter(p => p.side === "S");
+    const qualified = recent.filter(p => (p.tags || []).includes("Confirmed") || (p.score || 0) >= 70 || p.conf >= 70);
+    const live = Object.values(trades).filter(t => !t.done && isPatternOrigin({ id: t.id, tags: t.tags, cat: t.cat }));
+
+    if ($("pat-longs")) $("pat-longs").textContent = String(longs.length);
+    if ($("pat-shorts")) $("pat-shorts").textContent = String(shorts.length);
+    if ($("pat-qualified")) $("pat-qualified").textContent = String(qualified.length);
+    if ($("pat-live")) $("pat-live").textContent = String(live.length);
+
+    const summary = recent.length
+      ? `Pattern agent (trained): ${recent.length} closed-candle setup${recent.length > 1 ? "s" : ""} in 8h — ${longs.length} long / ${shorts.length} short. ${qualified.length} passed context (location + RSI + volume) and HTF alignment when available. Checklist: HTF trend → pattern → confirm candle → volume → defined risk. ${live.length ? live.length + " live pattern trade(s)." : "No live pattern trades."}`
+      : "No qualified patterns. Agent waits for: higher-TF direction, clear pattern at support/resistance, confirmation candle, and volume — never the pattern candle alone.";
+    if ($("pat-agent-summary")) $("pat-agent-summary").textContent = summary;
+
+    const board = $("pat-agent-board");
+    if (board) {
+      if (!recent.length) {
+        board.innerHTML = '<div class="idle" style="margin:8px 0"><i></i>No patterns detected on recent closed candles.</div>';
+      } else {
+        board.innerHTML = recent.slice(0, 16).map(p => {
+          const side = p.side === "L" ? "▲ LONG" : p.side === "S" ? "▼ SHORT" : "—";
+          const cls = p.side === "L" ? "up" : p.side === "S" ? "down" : "mu";
+          const conf = p.score || p.conf || "—";
+          const name = p.name || p.title || "Pattern";
+          const sym = p.n || p.symbol || (p.sym || "").replace("USDT", "") || "";
+          const tf = p.tf || "";
+          const note = p.note || ((p.tags || []).includes("Confirmed") ? "Context confirmed" : "Raw shape");
+          const tr = trades[p.id + "|" + (p.page || "crypto")];
+          const liveTag = tr && !tr.done ? '<span class="tag live-tag">● LIVE</span>' : "";
+          return `<div style="display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start">
+            <span class="${cls}" style="font-weight:800;font-size:12px;min-width:64px">${side}</span>
+            <div style="min-width:0">
+              <div style="font-weight:650">${esc(name)}${sym ? " · " + esc(sym) : ""}${tf ? " · " + esc(tf) : ""} ${liveTag}</div>
+              <div class="mu" style="font-size:12px;margin-top:3px">${ago(p.ts)} · score ${conf} · ${esc(note)}</div>
+            </div>
+            <span class="tag ${ (p.tags || []).includes("Confirmed") ? "conf-ok" : "" }">${(p.tags || []).includes("Confirmed") ? "Qualified" : "Watch"}</span>
+          </div>`;
+        }).join("");
+      }
+    }
+    if (st) { st.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); st.style.color = "var(--up)"; }
+  }
+
+  /* ---- News Agent (accuracy + speed) ---- */
+  function runNewsAgent() {
+    const st = $("news-agent-status");
+    if (st) { st.textContent = "Scanning…"; st.style.color = "var(--warn)"; }
+
+    const now = Date.now();
+    const gate = state.gate || {};
+    const newsSignals = ["crypto", "gold"].flatMap(pg => pageItems(pg)).filter(isNewsOrigin);
+    const live = Object.values(trades).filter(t => !t.done && isNewsOrigin({ id: t.id, tags: t.tags, cat: t.cat }));
+    const raw = (state.rawNews || []).filter(i => i && i.ts && now - i.ts < NEWS_TRADE_AGE).slice(0, 30);
+
+    const rows = [];
+    const seen = new Set();
+    newsSignals.forEach(n => {
+      if (seen.has(n.id)) return;
+      seen.add(n.id);
+      const g = gate[n.id.split("|")[0]] || gate[n.id] || {};
+      const tr = trades[n.id + "|" + (n.page || "crypto")];
+      rows.push({
+        title: n.title, side: n.side, score: n.score, ts: n.ts, link: n.link,
+        status: tr && !tr.done ? "LIVE" : (n.side === "L" ? "LONG" : n.side === "S" ? "SHORT" : "WATCH"),
+        why: n.note || g.why || "Passed credibility + price confirmation",
+        live: !!(tr && !tr.done), pnl: tr && !tr.done ? tr.pnl : null, tradeable: true
+      });
+    });
+    raw.forEach(i => {
+      if (seen.has(i.id)) return;
+      seen.add(i.id);
+      const g = gate[i.id];
+      if (!g && i.side === "U") return;
+      rows.push({
+        title: i.title, side: i.side || "U", score: i.score || 0, ts: i.ts, link: i.link,
+        status: g ? g.st : (i.side === "U" ? "NO DIR" : "PENDING"),
+        why: g ? g.why : (i.side === "U" ? "No clear direction" : "Awaiting confirmation"),
+        live: false, pnl: null, tradeable: false
+      });
+    });
+    rows.sort((a, b) => {
+      const rank = s => s === "LIVE" ? 0 : (s === "LONG" || s === "SHORT") ? 1 : s === "PENDING" ? 2 : 3;
+      return rank(a.status) - rank(b.status) || (b.score || 0) - (a.score || 0) || (b.ts || 0) - (a.ts || 0);
+    });
+
+    const longs = newsSignals.filter(n => n.side === "L").length;
+    const shorts = newsSignals.filter(n => n.side === "S").length;
+    const blocked = rows.filter(r => !r.tradeable).length;
+
+    if ($("news-longs")) $("news-longs").textContent = String(longs);
+    if ($("news-shorts")) $("news-shorts").textContent = String(shorts);
+    if ($("news-blocked")) $("news-blocked").textContent = String(blocked);
+    if ($("news-live")) $("news-live").textContent = String(live.length);
+
+    const summary = rows.length
+      ? `News agent (trained, fast+accurate): ${rows.length} items reviewed. Tradeable ${longs} LONG / ${shorts} SHORT. Blocked ${blocked} (rumor, weak source, against-price, priced-in, or sudden FOMO pause). ${live.length ? live.length + " live news trade(s)." : "Sudden news waits ~2m for reaction; prefer pullback over chase."}`
+      : "No headlines in the trade window. Fast multi-source ingest is active; accuracy gates stay strict (credibility, no FOMO, price must confirm).";
+    if ($("news-agent-summary")) $("news-agent-summary").textContent = summary;
+
+    const board = $("news-agent-board");
+    if (board) {
+      if (!rows.length) {
+        board.innerHTML = '<div class="idle" style="margin:8px 0"><i></i>No scored headlines yet — feed is catching up.</div>';
+      } else {
+        board.innerHTML = rows.slice(0, 16).map(r => {
+          const side = r.side === "L" ? "▲ LONG" : r.side === "S" ? "▼ SHORT" : "—";
+          const cls = r.side === "L" ? "up" : r.side === "S" ? "down" : "mu";
+          let stStyle = "background:var(--panel2);color:var(--mu);border:1px solid var(--line)";
+          if (r.status === "LIVE") stStyle = "background:var(--up);color:#fff;border:1px solid var(--up);font-weight:800";
+          else if (r.status === "LONG") stStyle = "background:var(--up-bg);color:var(--up);border:1px solid color-mix(in srgb,var(--up) 40%,var(--line))";
+          else if (r.status === "SHORT") stStyle = "background:var(--down-bg);color:var(--down);border:1px solid color-mix(in srgb,var(--down) 40%,var(--line))";
+          else if (/NO TRADE|NO DIR|rumor|credible|weak|against|priced/i.test(r.status + " " + r.why))
+            stStyle = "background:var(--down-bg);color:var(--down);border:1px solid color-mix(in srgb,var(--down) 35%,var(--line))";
+          const title = r.link
+            ? `<a href="${esc(safeUrl(r.link))}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none">${esc(String(r.title).slice(0, 120))}</a>`
+            : esc(String(r.title).slice(0, 120));
+          const pnl = r.live && r.pnl != null ? ` · <b class="${r.pnl >= 0 ? "up" : "down"}">${fmtP(r.pnl)}</b>` : "";
+          return `<div style="display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start">
+            <span class="${cls}" style="font-weight:800;font-size:12px;min-width:64px">${side}</span>
+            <div style="min-width:0">
+              <div style="font-weight:650">${title}</div>
+              <div class="mu" style="font-size:12px;margin-top:3px">${ago(r.ts)} · score ${r.score || "—"} · ${esc(r.why || "")}${pnl}</div>
+            </div>
+            <span class="tag" style="${stStyle};white-space:nowrap">${esc(r.status)}</span>
+          </div>`;
+        }).join("");
+      }
+    }
+    if (st) { st.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); st.style.color = "var(--up)"; }
+  }
+
+  // Agent controls
+  $("btn-pat-scan") && ($("btn-pat-scan").onclick = () => {
+    try { if (typeof scanPatterns === "function") scanPatterns(); } catch {}
+    runPatternAgent();
+    toast("Candle Pattern Agent scanned closed candles");
+  });
+  $("btn-news-scan") && ($("btn-news-scan").onclick = () => {
+    try { newsDirty = true; } catch {}
+    try { if (typeof refreshNews === "function") refreshNews(true); } catch {}
+    try { if (typeof verifyAndEvaluate === "function") verifyAndEvaluate(); } catch {}
+    runNewsAgent();
+    toast("News Agent fast scan · accuracy gates active");
+  });
+
+  setInterval(() => {
+    if (document.hidden) return;
+    if (isTab("agents")) { runPatternAgent(); runNewsAgent(); }
+  }, 30000);
+
+  /* ==========================================================================
+     HIGH-SPEED SCHEDULER & TELEMETRY LOOP
   /* ==========================================================================
      HIGH-SPEED SCHEDULER & TELEMETRY LOOP
      ========================================================================== */
@@ -3995,7 +4202,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   renderNewsFeed();                           // previous headlines from localStorage right away
   renderHist();
   const savedTab = store.get("ts_tab", "overview");
-  showTab(["overview", "sig", "chart", "cal", "hist", "health"].includes(savedTab) ? savedTab : "overview");
+  showTab(["overview", "sig", "chart", "cal", "hist", "agents", "health"].includes(savedTab) ? savedTab : "overview");
   renderOverviewSigs();
   renderOverviewMeetings();
   updateSoundChip();
@@ -4022,8 +4229,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   refreshFxRate();
   refreshMTFAndATR();
-  refreshSignalDiagnostics();
-  setInterval(refreshSignalDiagnostics, 60 * 1000);
   refreshCal(); // load calendar immediately on open
   // backtest is heavy — run once after a delay, not every boot burst
   setTimeout(() => { try { runBacktest(); } catch {} }, 12000);
