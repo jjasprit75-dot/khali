@@ -525,7 +525,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </svg>
       </div>
       <span>Trade Signals</span>
-      <small>Final v52 · Pattern+News fix</small>
+      <small>Final v53 · Live meetings</small>
     </div>
 
     <div class="feeds" aria-label="Data feed status">
@@ -3172,10 +3172,19 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   function getLiveMeetings() {
     const now = Date.now();
-    return (state.calEvents || []).filter(e =>
-      e.ts && !e.actual && Math.abs(e.ts - now) < 45 * 60e3 &&
-      (e.impact === "high" || e.impact === "medium")
-    ).sort((a, b) => Math.abs(a.ts - now) - Math.abs(b.ts - now));
+    return (state.calEvents || []).filter(e => {
+      if (!e.ts || !(e.impact === "high" || e.impact === "medium")) return false;
+      // Pre-print live window: ±45m without actual
+      if (!e.actual && Math.abs(e.ts - now) < 45 * 60e3) return true;
+      // Just printed: keep tracking for 90m after release so the strip + signals stay live
+      if (e.actual && e.ts && now - e.ts < 90 * 60e3 && now - e.ts > -5 * 60e3) return true;
+      return false;
+    }).sort((a, b) => {
+      // Prioritize: no actual yet (true live) then most recent print
+      const aLive = !a.actual ? 0 : 1, bLive = !b.actual ? 0 : 1;
+      if (aLive !== bLive) return aLive - bLive;
+      return Math.abs(a.ts - now) - Math.abs(b.ts - now);
+    });
   }
 
   function renderGlobalLive() {
@@ -3184,30 +3193,56 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     const now = Date.now();
     const meets = getLiveMeetings();
     const open = Object.values(trades).filter(t => !t.done).sort((a, b) => (b.score || 0) - (a.score || 0));
+    // Calendar-origin signals that are still open or fresh
+    const calSigs = ["crypto", "gold"].flatMap(pg => {
+      try { return pageItems(pg); } catch { return []; }
+    }).filter(n => String(n.id || "").startsWith("cal|") && n.side !== "U" && n.passFilter && n.score >= minScore())
+      .sort((a, b) => (b.score || 0) - (a.score || 0));
     const parts = [];
 
-    // LIVE meetings first (decision time)
-    meets.slice(0, 3).forEach(e => {
+    // LIVE meetings first (decision / print time)
+    meets.slice(0, 4).forEach(e => {
       const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
       const left = e.ts - now;
-      const cd = left > 0 ? formatCalCountdown(left) : "NOW";
+      let cd;
+      if (e.actual) cd = "PRINTED";
+      else if (left > 0) cd = formatCalCountdown(left);
+      else cd = "NOW";
+      const extra = [];
+      if (e.actual) extra.push("A " + e.actual);
+      if (e.forecast) extra.push("F " + e.forecast);
+      if (e.previous) extra.push("P " + e.previous);
       parts.push(`<div class="gl-item meet" data-gl="cal">
-        <span class="gl-live">● LIVE</span>
+        <span class="gl-live">${e.actual ? "● PRINT" : "● LIVE"}</span>
         <b>${esc(e.title)}</b>
-        <span>${esc([e.country, timeStr].filter(Boolean).join(" · "))}</span>
+        <span>${esc([e.country, timeStr, ...extra].filter(Boolean).join(" · "))}</span>
         <em>${cd} · ${e.impact === "high" ? "High" : "Medium"}</em>
       </div>`);
     });
 
-    // LIVE open trades / signals
-    open.slice(0, 3).forEach(t => {
+    // LIVE meeting → trade signals (calendar-derived)
+    calSigs.slice(0, 3).forEach(n => {
+      const L = n.side === "L";
+      const m = n.tgt || assetFor(n, n.page || "crypto");
+      const name = (m && m.n) || n.n || (n.page === "gold" ? "XAUT" : "BTC");
+      const tr = trades[n.id + "|" + (n.page || "crypto")];
+      const pnl = tr && !tr.done ? " · " + fmtP(tr.pnl) : "";
+      parts.push(`<div class="gl-item ${L ? "sig-up" : "sig-dn"}" data-gl="sig" data-page="${esc(n.page || "crypto")}">
+        <span class="gl-live">● LIVE</span>
+        <b>${L ? "▲ LONG" : "▼ SHORT"} ${esc(name)} · MEET</b>
+        <span>${n.score || "—"} · ${esc(String(n.note || n.title).slice(0, 72))}${pnl}</span>
+        <em>Calendar</em>
+      </div>`);
+    });
+
+    // LIVE open trades / signals (non-calendar)
+    open.filter(t => !String(t.id || "").startsWith("cal|")).slice(0, 3).forEach(t => {
       const f = v => fmt(v, v >= 100 ? 2 : 4);
       const L = t.side === "L";
       parts.push(`<div class="gl-item ${L ? "sig-up" : "sig-dn"}" data-gl="sig" data-page="${esc(t.page || "")}">
         <span class="gl-live">● LIVE</span>
         <b>${L ? "▲ LONG" : "▼ SHORT"} ${esc(t.n)}</b>
         <span>${t.score || "—"} · Entry ${f(t.entry)} · SL ${f(t.sl)} · TP ${f(t.tp1)} · <b>${fmtP(t.pnl)}</b></span>
-        ${open.length > 1 ? "" : ""}
       </div>`);
     });
 
@@ -3289,15 +3324,17 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (!box) return;
     const now = Date.now();
     const isLive = e => e.ts && Math.abs(e.ts - now) < 45 * 60e3 && !e.actual;
+    const isJustPrinted = e => !!(e.actual && e.ts && now - e.ts < 90 * 60e3);
     const isUpcoming = e => e.ts && e.ts >= now - 45 * 60e3 && !e.actual;
     const list = (state.calEvents || [])
-      .filter(e => (e.impact === "high" || e.impact === "medium") && (isUpcoming(e) || isLive(e)))
+      .filter(e => (e.impact === "high" || e.impact === "medium") && (isUpcoming(e) || isLive(e) || isJustPrinted(e)))
       .sort((a, b) => {
-        const aL = isLive(a) ? 0 : 1, bL = isLive(b) ? 0 : 1;
-        if (aL !== bL) return aL - bL;
+        const rank = e => isLive(e) ? 0 : isJustPrinted(e) ? 1 : 2;
+        const ra = rank(a), rb = rank(b);
+        if (ra !== rb) return ra - rb;
         return (a.ts || 9e15) - (b.ts || 9e15);
       })
-      .slice(0, 3);
+      .slice(0, 4);
     if (!list.length) {
       box.innerHTML = '<div class="idle" style="margin:12px 0"><i></i>No upcoming high/medium meetings in the next window.</div>';
       return;
@@ -3306,15 +3343,22 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       let cdBadge = "";
       if (isLive(e)) {
         cdBadge = `<span class="soon" style="background:var(--down);color:#fff;animation:pulse 1s ease-in-out infinite">● LIVE</span>`;
+      } else if (isJustPrinted(e)) {
+        cdBadge = `<span class="soon" style="background:var(--up);color:#fff">● PRINTED</span>`;
       } else if (e.ts && e.ts > now) {
         cdBadge = `<span class="soon" data-cal-ts="${e.ts}">${formatCalCountdown(e.ts - now)}</span>`;
       }
       const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Time n/a";
       const dayStr = e.ts ? new Date(e.ts).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
-      const liveClass = isLive(e) ? ' style="border-left:3px solid var(--down);background:color-mix(in srgb,var(--down) 8%,var(--panel))"' : "";
+      const extra = [];
+      if (e.actual) extra.push("A " + e.actual);
+      if (e.forecast) extra.push("F " + e.forecast);
+      const liveClass = isLive(e)
+        ? ' style="border-left:3px solid var(--down);background:color-mix(in srgb,var(--down) 8%,var(--panel))"'
+        : (isJustPrinted(e) ? ' style="border-left:3px solid var(--up);background:color-mix(in srgb,var(--up) 8%,var(--panel))"' : "");
       return `<div class="cal-item"${liveClass}>
         <div style="min-width:0"><div class="cal-t">${esc(e.title)}</div>
-          <div class="cal-m">${esc([e.country, dayStr, timeStr].filter(Boolean).join("  ·  "))}</div></div>
+          <div class="cal-m">${esc([e.country, dayStr, timeStr, ...extra].filter(Boolean).join("  ·  "))}</div></div>
         <div class="badges">${cdBadge}<span class="impact ${e.impact}">${e.impact === "high" ? "High" : "Medium"}</span></div>
       </div>`;
     }).join("");
@@ -3538,84 +3582,166 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }));
     return isFinite(n) ? n : null;
   }
+  function classifyCalEvent(title) {
+    const t = String(title || "").toLowerCase();
+    const isRate = /rate|fomc|interest|powell|fed decision|ecb|boe|rba|boj|policy decision/.test(t);
+    const isInfl = /cpi|pce|ppi|inflation|core (cpi|pce|ppi)/.test(t);
+    const isJobs = /nfp|non-?farm|payroll|unemployment|jobless|employment|adp/.test(t);
+    const isGrowth = /gdp|retail sales|ism|pmi|industrial production|durable goods/.test(t);
+    const isSpeech = /speaks|speech|testimony|press conference|remarks/.test(t);
+    return { isRate, isInfl, isJobs, isGrowth, isSpeech, tradeable: isRate || isInfl || isJobs || isGrowth };
+  }
+
+  function leanFromSurprise(kind, actual, forecast, previous) {
+    // Returns { side, note, score } for risk-on (L) / risk-off (S) crypto bias
+    if (actual == null) return null;
+    const vsF = forecast != null ? actual - forecast : null;
+    const vsP = previous != null ? actual - previous : null;
+    // Inflation / growth / jobs: hotter than expected = hawkish = risk-off (SHORT crypto)
+    if (kind === "infl" || kind === "jobs" || kind === "growth") {
+      if (vsF != null && vsF < 0) return { side: "L", note: `Print soft vs forecast (${actual} vs ${forecast})`, score: 86 };
+      if (vsF != null && vsF > 0) return { side: "S", note: `Print hot vs forecast (${actual} vs ${forecast})`, score: 86 };
+      if (vsP != null && vsP < 0) return { side: "L", note: `Print softer vs previous (${actual} vs ${previous})`, score: 80 };
+      if (vsP != null && vsP > 0) return { side: "S", note: `Print hotter vs previous (${actual} vs ${previous})`, score: 80 };
+    }
+    if (kind === "rate") {
+      if (vsF != null && vsF < 0) return { side: "L", note: `Rate softer vs expected (${actual} vs ${forecast})`, score: 88 };
+      if (vsF != null && vsF > 0) return { side: "S", note: `Rate hotter vs expected (${actual} vs ${forecast})`, score: 88 };
+    }
+    return null;
+  }
+
+  function liveMeetingSideHint(e, cls) {
+    const title = String(e.title || "");
+    if (/\b(cut|dovish|easing)\b/i.test(title)) return { side: "L", note: "Live meeting leaning dovish", score: 80 };
+    if (/\b(hike|hawkish|tightening)\b/i.test(title)) return { side: "S", note: "Live meeting leaning hawkish", score: 80 };
+    // Forecast vs previous lean (before print): if market already prices a soft/hot print
+    const f = parseNumish(e.forecast), p = parseNumish(e.previous);
+    if (f != null && p != null && (cls.isInfl || cls.isJobs || cls.isGrowth)) {
+      if (f < p) return { side: "L", note: "Live: forecast softer than previous — risk-on bias", score: 74 };
+      if (f > p) return { side: "S", note: "Live: forecast hotter than previous — risk-off bias", score: 74 };
+    }
+    // Order-flow bias during the live window (BTC)
+    try {
+      const fl = getFlowRatio("BTCUSDT");
+      if (fl.tot > 8000) {
+        if (fl.buyPct >= 58) return { side: "L", note: "Live meeting · BTC buy flow leading", score: 72 };
+        if (fl.buyPct <= 42) return { side: "S", note: "Live meeting · BTC sell flow leading", score: 72 };
+      }
+    } catch {}
+    // Neutral live event — still emit a directional watch from 1H trend so the board tracks it
+    const mtf = state.mtf.BTCUSDT || {};
+    if (mtf["1h"] === 1 && mtf["4h"] === 1) return { side: "L", note: "Live high-impact meeting · HTF trend bias long", score: 70 };
+    if (mtf["1h"] === -1 && mtf["4h"] === -1) return { side: "S", note: "Live high-impact meeting · HTF trend bias short", score: 70 };
+    return null;
+  }
+
+  let lastLiveMeetAlert = {};
+  function alertLiveMeeting(e) {
+    const key = (e.ts || 0) + "|" + String(e.title || "").slice(0, 40);
+    if (lastLiveMeetAlert[key]) return;
+    lastLiveMeetAlert[key] = Date.now();
+    const label = e.actual ? "PRINTED" : "LIVE NOW";
+    const detail = [e.title, e.country, e.actual ? ("Actual " + e.actual) : null, e.forecast ? ("Fcst " + e.forecast) : null].filter(Boolean).join(" · ");
+    toast(`📅 ${label}: ${String(e.title).slice(0, 80)}`);
+    try { notify(`📅 Meeting ${label}`, detail, true, "ts-meet-" + key); } catch {}
+    if (e.impact === "high" && !e.actual && $("siren") && $("siren").checked) {
+      try { playSiren(8000); showAlarm("LIVE MEETING · " + String(e.title).slice(0, 48)); } catch {}
+    }
+  }
+
   function calendarToSignals() {
     const now = Date.now();
     const events = state.calEvents || [];
     const out = [];
     events.forEach(e => {
-      if (!e || !e.ts || e.impact !== "high") return;
+      if (!e || !e.ts) return;
+      const impactOk = e.impact === "high" || (e.impact === "medium" && !!e.actual);
+      if (!impactOk) return;
       const age = now - e.ts;
-      // live window: 30 min before to 90 min after
+      // Track from 30m before through 90m after
       if (age < -30 * 60e3 || age > 90 * 60e3) return;
       const title = String(e.title || "");
-      const tLow = title.toLowerCase();
-      const isRate = /rate|fomc|interest|powell|fed/.test(tLow);
-      const isInfl = /cpi|pce|ppi|inflation/.test(tLow);
-      const isJobs = /nfp|non-?farm|payroll|unemployment|jobless/.test(tLow);
-      if (!isRate && !isInfl && !isJobs) return;
+      const cls = classifyCalEvent(title);
+      if (!cls.tradeable && !cls.isSpeech) return;
 
       const actual = parseNumish(e.actual);
       const forecast = parseNumish(e.forecast);
-      let side = "U";
-      let note = "Scheduled high-impact event";
-      let score = 78;
+      const previous = parseNumish(e.previous);
+      let side = "U", note = "Scheduled high-impact event", score = 78, confirmed = false;
 
-      if (actual != null && forecast != null) {
-        // risk-on for crypto on softer data / dovish surprise
-        if (isInfl || isJobs) {
-          if (actual < forecast) { side = "L"; note = `Print soft vs forecast (${e.actual} vs ${e.forecast})`; score = 86; }
-          else if (actual > forecast) { side = "S"; note = `Print hot vs forecast (${e.actual} vs ${e.forecast})`; score = 86; }
-        } else if (isRate) {
-          if (actual < forecast) { side = "L"; note = `Rate softer vs expected (${e.actual} vs ${e.forecast})`; score = 88; }
-          else if (actual > forecast) { side = "S"; note = `Rate hotter vs expected (${e.actual} vs ${e.forecast})`; score = 88; }
-        }
-      } else if (Math.abs(age) < 20 * 60e3) {
-        // no print yet but event is live — mild stand-by signal both ways is noisy; prefer bias from title only if clear
-        if (/\b(cut|dovish)\b/i.test(title)) { side = "L"; note = "Live event leaning dovish"; score = 80; }
-        else if (/\b(hike|hawkish)\b/i.test(title)) { side = "S"; note = "Live event leaning hawkish"; score = 80; }
-        else return; // wait for actual
-      } else return;
+      const kind = cls.isRate ? "rate" : cls.isInfl ? "infl" : cls.isJobs ? "jobs" : cls.isGrowth ? "growth" : null;
+      if (actual != null && kind) {
+        const lean = leanFromSurprise(kind, actual, forecast, previous);
+        if (lean) { side = lean.side; note = lean.note; score = lean.score; confirmed = true; }
+        else if (cls.isSpeech) { /* speeches rarely have numeric actual */ }
+      }
+
+      // LIVE window without print — still produce a trackable signal so meetings are not silent
+      if (side === "U" && Math.abs(age) < 45 * 60e3 && !e.actual) {
+        const hint = liveMeetingSideHint(e, cls);
+        if (hint) { side = hint.side; note = hint.note; score = hint.score; }
+        else if (e.impact === "high" && cls.tradeable) {
+          // Last resort: emit both-page watch via trend of ETH if BTC mixed — skip if truly no bias
+          return;
+        } else return;
+      }
 
       if (side === "U") return;
 
-      // Macro prints move both BTC and gold (gold often inverse on risk, but we keep same side as news engine macro path for consistency)
+      // Fire one-shot live alert when event enters live window or just printed
+      if ((Math.abs(age) < 45 * 60e3 && !e.actual) || (e.actual && age >= 0 && age < 5 * 60e3)) {
+        try { alertLiveMeeting(e); } catch {}
+      }
+
+      const baseId = "cal|" + (e.ts || 0) + "|" + title.slice(0, 40).toLowerCase();
+      const ts = e.actual ? Math.max(e.ts, now - 30e3) : e.ts;
+      const tagsCore = ["Macro", "Calendar", "Breaking", ...(e.actual ? ["Printed"] : ["LiveMeeting"])];
+
       out.push({
-        id: "cal|" + (e.ts || 0) + "|" + title.slice(0, 40).toLowerCase(),
+        id: baseId,
         title: title + (e.country ? ` (${e.country})` : ""),
         link: "",
         cat: "macro",
-        ts: e.actual ? (e.ts + 60e3) : e.ts,
+        ts,
         sourceName: "Economic Calendar",
         score,
         side,
-        tags: ["Macro", "Calendar", "Breaking"],
+        tags: tagsCore,
         raw: side === "L" ? 2.4 : -2.4,
         pos: side === "L" ? 2.4 : 0,
         neg: side === "S" ? -2.4 : 0,
         geo: false,
-        confirmed: !!e.actual,
+        confirmed,
         sudden: true,
         note,
         page: "crypto",
         tgt: MARKETS.crypto[0]
       });
+      // Gold: risk-off (hot print / hawkish) often supports gold → flip side for gold on infl/jobs/rate surprises
+      let goldSide = side;
+      let goldNote = note;
+      if (confirmed && (cls.isInfl || cls.isJobs || cls.isRate)) {
+        goldSide = side === "L" ? "S" : "L"; // inverse of crypto risk bias
+        goldNote = note + " · gold inverse macro";
+      }
       out.push({
-        id: "cal|" + (e.ts || 0) + "|gold|" + title.slice(0, 40).toLowerCase(),
+        id: baseId + "|gold",
         title: title + (e.country ? ` (${e.country})` : ""),
         link: "",
         cat: "gold",
-        ts: e.actual ? (e.ts + 60e3) : e.ts,
+        ts,
         sourceName: "Economic Calendar",
-        score: Math.max(70, score - 4),
-        side, // same direction as macro path used elsewhere
-        tags: ["Macro", "Calendar", "Gold"],
-        raw: side === "L" ? 2.0 : -2.0,
-        pos: side === "L" ? 2.0 : 0,
-        neg: side === "S" ? -2.0 : 0,
+        score: Math.max(70, score - (confirmed ? 2 : 6)),
+        side: goldSide,
+        tags: ["Macro", "Calendar", "Gold", ...(e.actual ? ["Printed"] : ["LiveMeeting"])],
+        raw: goldSide === "L" ? 2.0 : -2.0,
+        pos: goldSide === "L" ? 2.0 : 0,
+        neg: goldSide === "S" ? -2.0 : 0,
         geo: false,
-        confirmed: !!e.actual,
+        confirmed,
         sudden: true,
-        note,
+        note: goldNote,
         page: "gold",
         tgt: MARKETS.gold[0]
       });
@@ -3623,7 +3749,12 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
     if (!out.length) return;
     const prev = new Map((state.news || []).map(x => [x.id, x]));
-    out.forEach(v => prev.set(v.id, v));
+    out.forEach(v => {
+      const old = prev.get(v.id);
+      // Prefer confirmed print over earlier live bias for the same meeting
+      if (old && old.confirmed && !v.confirmed) return;
+      prev.set(v.id, v);
+    });
     state.news = Array.from(prev.values())
       .filter(v => trades[v.id + "|" + (v.page || "crypto")] || Date.now() - v.ts < 6 * 3600e3)
       .sort((a, b) => b.score - a.score || b.ts - a.ts)
@@ -3636,9 +3767,10 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     try { calendarToSignals(); } catch {}
     const box = $("cal");
     const now = Date.now();
-    // LIVE window: event time ± 45 minutes (or until actual is known)
+    // LIVE window: ±45m without print; JUST PRINTED stays highlighted for 90m
     const isLive = e => e.ts && Math.abs(e.ts - now) < 45 * 60e3 && !e.actual;
-    const isPast = e => (e.ts && e.ts < now - 45 * 60e3) || !!e.actual;
+    const isJustPrinted = e => !!(e.actual && e.ts && now - e.ts < 90 * 60e3 && now - e.ts >= -60e3);
+    const isPast = e => (e.ts && e.ts < now - 45 * 60e3 && !isJustPrinted(e)) || (e.actual && !isJustPrinted(e));
     const isUpcoming = e => e.ts && e.ts >= now - 45 * 60e3 && !e.actual;
 
     const filtered = ev.filter(e => {
@@ -3649,11 +3781,11 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       return true;
     });
 
-    // Sort: LIVE first, then soonest upcoming, then past (most recent first)
+    // Sort: LIVE first, then JUST PRINTED, then soonest upcoming, then past
     filtered.sort((a, b) => {
-      const aLive = isLive(a) ? 0 : 1;
-      const bLive = isLive(b) ? 0 : 1;
-      if (aLive !== bLive) return aLive - bLive;
+      const rank = e => isLive(e) ? 0 : isJustPrinted(e) ? 1 : 2;
+      const ra = rank(a), rb = rank(b);
+      if (ra !== rb) return ra - rb;
       if (state.calFilter === "past") return (b.ts || 0) - (a.ts || 0);
       return (a.ts || 9e15) - (b.ts || 9e15);
     });
@@ -3670,8 +3802,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       return;
     }
     const liveCount = filtered.filter(isLive).length;
-    $("cal-status").textContent = liveCount
-      ? `${liveCount} LIVE · ${filtered.length} shown`
+    const printCount = filtered.filter(isJustPrinted).length;
+    $("cal-status").textContent = liveCount || printCount
+      ? `${liveCount ? liveCount + " LIVE" : ""}${liveCount && printCount ? " · " : ""}${printCount ? printCount + " PRINTED" : ""} · ${filtered.length} shown`
       : `${filtered.length} high and medium impact events`;
     setLed("led-c", "g");
     let lastDay = "", html = "";
@@ -3686,13 +3819,17 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       let cdBadge = "";
       if (isLive(e)) {
         cdBadge = `<span class="soon" style="background:var(--down);color:#fff;animation:pulse 1s ease-in-out infinite">● LIVE</span>`;
+      } else if (isJustPrinted(e)) {
+        cdBadge = `<span class="soon" style="background:var(--up);color:#fff">● PRINTED</span>`;
       } else if (e.ts && e.ts > now && e.ts - now < 6 * 3600e3) {
         cdBadge = `<span class="soon" data-cal-ts="${e.ts}">${formatCalCountdown(e.ts - now)}</span>`;
       } else if (isPast(e)) {
         cdBadge = `<span class="tag" style="opacity:.7">Done</span>`;
       }
       const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Time n/a";
-      const liveClass = isLive(e) ? ' style="border-left:3px solid var(--down);background:color-mix(in srgb,var(--down) 8%,var(--panel))"' : "";
+      const liveClass = isLive(e)
+        ? ' style="border-left:3px solid var(--down);background:color-mix(in srgb,var(--down) 8%,var(--panel))"'
+        : (isJustPrinted(e) ? ' style="border-left:3px solid var(--up);background:color-mix(in srgb,var(--up) 8%,var(--panel))"' : "");
       html += `<div class="cal-item"${liveClass}>
         <div style="min-width:0"><div class="cal-t">${esc(e.title)}</div>
           <div class="cal-m">${esc([e.country, timeStr, ...extra].filter(Boolean).join("  ·  "))}</div></div>
@@ -4801,7 +4938,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   /* ==========================================================================
      HIGH-SPEED SCHEDULER & TELEMETRY LOOP
      ========================================================================== */
-  const last = { px: 0, news: 0, pat: 0, cal: 0, mtf: 0, flow: 0 };
+  const last = { px: 0, news: 0, pat: 0, cal: 0, calSig: 0, mtf: 0, flow: 0 };
   function tick() {
     const now = Date.now(), hidden = document.hidden;
     const anyWsLive = binWsOk || bybWsOk;
@@ -4810,7 +4947,17 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (now - last.news > NEWS_POLL_MS) { last.news = now; refreshNews(); }
     if (now - last.pat > 90000) { last.pat = now; scanPatterns(); }      // lighter
     if (now - last.mtf > 150000) { last.mtf = now; refreshMTFAndATR(); }  // lighter
-    if (now - last.cal > 600000) { last.cal = now; refreshCal(); }
+    // While a high/medium event is live, poll the calendar every 45s so Actual prints appear quickly
+    const liveMeet = (state.calEvents || []).some(e => e.ts && (e.impact === "high" || e.impact === "medium")
+      && !e.actual && Math.abs(e.ts - now) < 45 * 60e3);
+    const justPrinted = (state.calEvents || []).some(e => e.ts && e.actual && now - e.ts < 15 * 60e3);
+    const calGap = (liveMeet || justPrinted) ? 45000 : 600000;
+    if (now - last.cal > calGap) { last.cal = now; refreshCal(); }
+    // Re-run meeting → signal mapping every 15s during live windows (countdown + bias updates)
+    if ((liveMeet || justPrinted) && now - (last.calSig || 0) > 15000) {
+      last.calSig = now;
+      try { calendarToSignals(); renderGlobalLive(); renderOverviewMeetings(); } catch {}
+    }
 
     $("cd").textContent = Math.max(0, Math.ceil((NEWS_POLL_MS - (now - last.news)) / 1000));
     $("rt-stat").textContent = `${state.lastProcMs.toFixed(1)}ms · ${state.ticksThisSec}/s`;
