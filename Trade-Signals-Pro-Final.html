@@ -525,7 +525,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </svg>
       </div>
       <span>Trade Signals</span>
-      <small>Final v51 · Autonomous</small>
+      <small>Final v52 · Pattern+News fix</small>
     </div>
 
     <div class="feeds" aria-label="Data feed status">
@@ -1326,7 +1326,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   const PRIMARY_OFFICIAL = /federal.?reserve|sec(\.gov)?|binance|coinbase/i;
   function publisherKey(name) {
     const x = String(name || "").toLowerCase().replace(/^\s*(news:|rss:|feed:)\s*/, "").trim();
-    if (!x || /cryptocurrency\.cv|cryptocompare|google news|gdelt/.test(x)) return "";
+    if (!x) return "";
+    // Aggregators are not independent publishers — but keep empty so merge can still collect real outlets
+    if (/^(cryptocurrency\.cv|cryptocompare( wire)?|google news.*|gdelt)$/.test(x)) return "";
     if (/coindesk/.test(x)) return "coindesk";
     if (/cointelegraph/.test(x)) return "cointelegraph";
     if (/bitcoin.?magazine/.test(x)) return "bitcoin magazine";
@@ -1342,6 +1344,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (/the ?block/.test(x)) return "the block";
     if (/\bwsj\b|wall street journal/.test(x)) return "wsj";
     if (/ft\.com|financial times/.test(x)) return "financial times";
+    if (/cryptopanic/.test(x)) return ""; // aggregator
     return CREDIBLE.test(x) ? x.replace(/^www\./, "").replace(/\.com$|\.org$|\.gov$/g, "") : "";
   }
   function credibleSourceList(i) {
@@ -1441,9 +1444,24 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (RUMOR.test(i.title)) { setGate(i, "NO TRADE", "rumor / unverified"); return; }
       const credible = credibleSourceList(i);
       const primary = credible.some(x => PRIMARY_OFFICIAL.test(x));
-      if (!(i.confirmed || credible.length)) { setGate(i, "NO TRADE", "source not credible"); return; }
-      if (!primary && credible.length < 2) { setGate(i, "NO TRADE", "awaiting independent source confirmation"); return; }
-      const strong = Math.abs(i.raw || 0) >= 1.5 || (i.confirmed && (i.score || 0) >= 72) || (i.sudden && (i.score || 0) >= 70);
+      // One trusted outlet + confirmed language is enough; dual-source only when neither primary nor confirmed wording
+      if (!credible.length && !i.confirmed) {
+        setGate(i, "NO TRADE", "source not credible"); return;
+      }
+      // Confirmed wording from a single feed (even aggregator) can proceed when score is high
+      if (!credible.length && i.confirmed && (i.score || 0) < 75) {
+        setGate(i, "NO TRADE", "confirmed wording but weak score / no named outlet"); return;
+      }
+      if (!primary && !i.confirmed && credible.length < 2) {
+        // Single non-primary source without confirmation language → wait for corroboration
+        if (credible.length === 1 && (i.score || 0) >= 78 && Math.abs(i.raw || 0) >= 2.0) {
+          /* allow strong single-source catalyst */
+        } else {
+          setGate(i, "NO TRADE", "awaiting independent source confirmation");
+          return;
+        }
+      }
+      const strong = Math.abs(i.raw || 0) >= 1.35 || (i.confirmed && (i.score || 0) >= 68) || (i.sudden && (i.score || 0) >= 68) || (credible.length >= 2 && (i.score || 0) >= 65);
       if (!strong) { setGate(i, "NO TRADE", "weak catalyst"); return; }
       // Sudden news (trained): pause — do not FOMO the first 1–2 minutes; wait for a reaction window
       const isSudden = !!(i.sudden || (i.tags && i.tags.includes("Breaking")));
@@ -1574,6 +1592,13 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         if ((i.ts || 0) > (prior.ts || 0)) prior.ts = i.ts;
         prior.score = Math.max(prior.score || 0, i.score || 0);
         prior.confirmed = !!(prior.confirmed || i.confirmed);
+        prior.sudden = !!(prior.sudden || i.sudden);
+        if (Math.abs(i.raw || 0) > Math.abs(prior.raw || 0)) {
+          prior.raw = i.raw; prior.pos = i.pos; prior.neg = i.neg; prior.side = i.side;
+        }
+        if (i.side && i.side !== "U" && prior.side === "U") prior.side = i.side;
+        // carry tags
+        prior.tags = Array.from(new Set([...(prior.tags || []), ...(i.tags || [])]));
       }
     });
     const deduped = Array.from(byId.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0) || b.score - a.score);
@@ -1899,13 +1924,17 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   function confirmCandle(cs, i, side) {
     const p = cs[i], c = cs[i + 1];
     if (!p || !c) return false;
+    const body = Math.abs(c.close - c.open);
+    const rng = c.high - c.low;
+    // Confirmation must be directional (not a tiny doji) and respect pattern structure
+    if (!(rng > 0) || body < rng * 0.35) return false;
     if (side === "L") {
-      // bullish: confirm close above pattern high (or strong close higher), hold above pattern low
+      // bullish: close above pattern high, or strong green close through mid of pattern range
       const struct = c.close > p.high || (c.close > c.open && c.close > p.close && c.close >= (p.high + p.close) / 2);
-      return struct && c.close > p.open && c.low >= p.low - (p.high - p.low) * 0.15;
+      return struct && c.close > p.open && c.low >= p.low - (p.high - p.low) * 0.08;
     }
     const struct = c.close < p.low || (c.close < c.open && c.close < p.close && c.close <= (p.low + p.close) / 2);
-    return struct && c.close < p.open && c.high <= p.high + (p.high - p.low) * 0.15;
+    return struct && c.close < p.open && c.high <= p.high + (p.high - p.low) * 0.08;
   }
 
   function backtestCandles(cs, sym, horizon) {
@@ -1922,7 +1951,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     return res;
   }
 
-  const BT_MIN_N = 10;
+  const BT_MIN_N = 12;
   const wilson = (w, n, z = 1) => { if (!n) return 0; const p = w / n, z2 = z * z; return (p + z2 / (2 * n) - z * Math.sqrt(p * (1 - p) / n + z2 / (4 * n * n))) / (1 + z2 / n); };
   let btBusy = false;
   async function runBacktest() {
@@ -1979,8 +2008,10 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const htfDir = (mtf["4h"] === 1 && mtf["1h"] === 1) ? 1 : (mtf["4h"] === -1 && mtf["1h"] === -1) ? -1 : 0;
       if (b && closed.length > 55) {
         const ind = indicators(closed), L = closed.length, live = state.prices[sym];
-        // pattern candle = i, confirmation candle = i+1 (must be among last two closed)
-        for (let i = Math.max(50, L - 3); i <= L - 2; i++) {
+        // Only the latest fully confirmed pair: pattern candle i, confirm candle i+1 = last closed
+        // (scanning L-3..L-2 was re-emitting older setups every poll → frequent false "Confirmed")
+        const i = L - 2;
+        if (i >= 50) {
           const used = new Set();
           qualified(closed, ind, i).forEach(p => {
             if (used.has(p.side)) return; used.add(p.side);
@@ -1989,29 +2020,31 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
             // MTF gate: with-trend preferred; counter-trend only if strong location + volume + RSI extreme
             const withTrend = htfDir === 0 || htfDir === want;
             if (!withTrend) {
-              const extreme = p.side === "L" ? ind.rsi[i] < 30 : ind.rsi[i] > 70;
-              if (!(extreme && p.vol >= 1.15 && (p.loc === "at support" || p.loc === "at resistance"))) return;
+              const extreme = p.side === "L" ? ind.rsi[i] < 28 : ind.rsi[i] > 72;
+              if (!(extreme && p.vol >= 1.35 && (p.loc === "at support" || p.loc === "at resistance"))) return;
             }
             const st = b[p.side];
-            if (!st || st.n < BT_MIN_N || wilson(st.w, st.n) < 0.40) return;
+            if (!st || st.n < BT_MIN_N || wilson(st.w, st.n) < 0.48) return;
             const cf = closed[i + 1], ref = cf.close, a = ind.atr[i + 1] > 0 ? ind.atr[i + 1] : atr;
             if (live && a > 0) {
               const dr = want * (live.px - ref) / a;
-              if (dr < -0.5 || dr > 0.85) return; // failed or already extended
+              if (dr < -0.35 || dr > 0.70) return; // failed or already extended
             }
             const edge = st.w / st.n, adxNow = isFinite(ind.adx[i]) ? ind.adx[i] : 0;
-            const volOk = isFinite(ind.vma[i + 1]) && ind.vma[i + 1] > 0 && cf.volume >= ind.vma[i + 1];
+            const volOk = isFinite(ind.vma[i + 1]) && ind.vma[i + 1] > 0 && cf.volume >= ind.vma[i + 1] * 0.95;
+            // No "Confirmed" tag without confirm-volume — prevents weak shapes flooding the board
+            if (!volOk) return;
             const locBonus = (p.loc === "at support" || p.loc === "at resistance") ? 4 : 0;
             const htfBonus = withTrend && htfDir !== 0 ? 5 : 0;
             const baseScore = Math.round(clamp(
-              64 + clamp((edge - 0.40) * 100, 0, 14) + clamp((p.vol - 1) * 6, 0, 6) +
-              (adxNow >= 30 ? 5 : adxNow >= 22 ? 3 : 0) + (volOk ? 3 : 0) + locBonus + htfBonus,
-              55, 94
+              66 + clamp((edge - 0.48) * 100, 0, 12) + clamp((p.vol - 1) * 6, 0, 6) +
+              (adxNow >= 30 ? 5 : adxNow >= 22 ? 3 : 0) + 3 + locBonus + htfBonus,
+              58, 94
             ));
             const checklist = [
               htfDir === want ? "HTF aligned" : (htfDir === 0 ? "HTF mixed" : "counter-HTF (extreme only)"),
               "confirm candle ✓",
-              volOk ? "confirm volume ✓" : "confirm volume weak",
+              "confirm volume ✓",
               p.loc || "location n/a",
               `RSI ${ind.rsi[i].toFixed(0)}`
             ];
@@ -2031,8 +2064,27 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const bestBy = {};
       raw.forEach(h => { const o = bestBy[h.side]; if (!o || h.ts > o.ts || (h.ts === o.ts && h.score > o.score)) bestBy[h.side] = h; });
       const hits = Object.values(bestBy);
-      state.pats = state.pats.filter(p => !(p.symbol === m.n && p.tf === tf))
-        .concat(hits.filter(h => Date.now() - h.ts < 12 * 3600e3));
+      // Keep prior patterns for this symbol/tf unless a strictly newer/higher-score confirm appears.
+      // Prevents the 90s scanner from re-lighting the same setup as a "fresh Confirmed" signal.
+      const keep = (state.pats || []).filter(p => !(p.symbol === m.n && p.tf === tf && String(p.id || "").startsWith("p|")));
+      const merged = [];
+      hits.forEach(h => {
+        if (Date.now() - h.ts >= 12 * 3600e3) return;
+        const prior = (state.pats || []).find(p => p.side === h.side && p.symbol === m.n && p.tf === tf && String(p.id || "").startsWith("p|") && !trades[p.id + "|" + (p.page || "crypto")]);
+        if (prior && prior.id === h.id) { merged.push(h); return; } // same candle — refresh fields only
+        if (prior && Date.now() - (prior.ts || 0) < 45 * 60e3 && (h.score || 0) <= (prior.score || 0) + 2) {
+          merged.push(prior); // still within throttle window
+          return;
+        }
+        merged.push(h);
+      });
+      // Preserve other sides already present for this tf if this scan found nothing for that side
+      (state.pats || []).forEach(p => {
+        if (!(p.symbol === m.n && p.tf === tf && String(p.id || "").startsWith("p|"))) return;
+        if (merged.some(h => h.side === p.side)) return;
+        if (Date.now() - (p.ts || 0) < 12 * 3600e3) merged.push(p);
+      });
+      state.pats = keep.concat(merged);
       evaluate();
       return hits;
     } catch { return []; }
@@ -2784,7 +2836,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         sym: d.symbol,
         side,
         score: d.confidence,
-        tags: ["Autonomous", "Candle", "Confirmed", ...(d.structure.pattern15m ? ["Pattern"] : ["Structure"])],
+        tags: ["Autonomous", "Candle", ...(d.structure.pattern15m ? ["Pattern", "Confirmed"] : ["Structure"]), ...(d.confidence >= 78 ? ["Confirmed"] : [])],
         ts: d.ts || Date.now(),
         link: "",
         cat: "pattern",
@@ -2806,7 +2858,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
    * Throttled: skips if a cycle ran recently unless force=true.
    */
   let lastAutoAt = 0;
-  const AUTO_MIN_MS = 8000;
+  const AUTO_MIN_MS = 20000;
   function runAutonomousAgent(symbols, force) {
     const now = Date.now();
     if (!force && now - lastAutoAt < AUTO_MIN_MS) return state.lastAgentResult || null;
@@ -2830,7 +2882,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (!String(p.id || "").startsWith("a|")) return true;
       const sym = p.sym || (ALL.find(m => m.n === p.symbol) || {}).s;
       return !symSet.has(sym);
-    }).concat(signals.filter(s => Date.now() - s.ts < 6 * 3600e3));
+    }).concat(signals.filter(s => Date.now() - s.ts < 6 * 3600e3 && (s.score || 0) >= 72));
 
     // Expose last result for Agents UI
     state.lastAgentResult = result;
@@ -2929,7 +2981,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }
 
     const isNewsLike = String(n.id || "").startsWith("n|") || String(n.id || "").startsWith("cal|") || String(n.id || "").startsWith("man|") || n.cat === "news" || n.cat === "macro" || (n.tags && n.tags.some(t => ["Breaking", "Calendar", "Macro", "Regulation", "Security", "News"].includes(t)));
-    const isPattern = n.cat === "pattern" || String(n.id || "").startsWith("p|");
+    const isPattern = n.cat === "pattern" || String(n.id || "").startsWith("p|") || String(n.id || "").startsWith("a|");
     // Patterns: require at least one higher-timeframe agreement for accuracy
     // News/calendar: never hard-blocked by HTF/flow (event-driven)
     let passFilter = true;
@@ -4025,26 +4077,27 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (i < 50 || !isFinite(ind.ema20[i]) || !isFinite(ind.ema50[i]) || !isFinite(ind.rsi[i]) || !isFinite(ind.atr[i])) return res;
     const vr = isFinite(ind.vma[i]) && ind.vma[i] > 0 ? (cs[i].volume || 0) / ind.vma[i] : 1;
     const adx = isFinite(ind.adx[i]) ? ind.adx[i] : 0;
-    if (vr < 0.75 || adx < 14) return res;
+    // Tighter gates: avoid weak / ranging markets flooding "Confirmed" signals
+    if (vr < 0.95 || adx < 18) return res;
     const tr = ind.ema20[i] > ind.ema50[i] ? 1 : -1, rsi = ind.rsi[i];
     const a = ind.atr[i];
     const win = cs.slice(Math.max(0, i - 24), i);
     const swingLo = Math.min(...win.map(c => c.low));
     const swingHi = Math.max(...win.map(c => c.high));
     const c = cs[i];
-    const nearSupport = (c.low - swingLo) <= a * 0.55;
-    const nearResist = (swingHi - c.high) <= a * 0.55;
+    const nearSupport = (c.low - swingLo) <= a * 0.45;
+    const nearResist = (swingHi - c.high) <= a * 0.45;
     shapesAt(cs, i, ind).forEach(s => {
       if (s.side === "U") return; // Doji / indecision → wait
       if (s.side === "L") {
-        // with-trend or deep oversold bounce only
-        if (!((tr > 0 && rsi < 62) || rsi < 32)) return;
-        // location bonus required for weaker volume
-        if (vr < 0.95 && !nearSupport && rsi >= 40) return;
+        // with-trend (not extended) or deep oversold bounce only
+        if (!((tr > 0 && rsi < 58) || rsi < 30)) return;
+        // require support location unless volume is clearly elevated
+        if (!nearSupport && vr < 1.25 && rsi >= 38) return;
       }
       if (s.side === "S") {
-        if (!((tr < 0 && rsi > 38) || rsi > 68)) return;
-        if (vr < 0.95 && !nearResist && rsi <= 60) return;
+        if (!((tr < 0 && rsi > 42) || rsi > 70)) return;
+        if (!nearResist && vr < 1.25 && rsi <= 62) return;
       }
       const loc = s.side === "L" ? (nearSupport ? "at support" : "mid-range") : (nearResist ? "at resistance" : "mid-range");
       res.push({ side: s.side, name: s.name, vol: vr, loc, note: s.note || "" });
@@ -4628,7 +4681,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     newsSignals.forEach(n => {
       if (seen.has(n.id)) return;
       seen.add(n.id);
-      const g = gate[n.id.split("|")[0]] || gate[n.id] || {};
+      const baseId = String(n.id || "").split("|").slice(0, 2).join("|"); // n|title
+      const g = gate[n.id] || gate[baseId] || gate[String(n.id || "").replace(/\|(crypto|gold)$/, "")] || {};
       const tr = trades[n.id + "|" + (n.page || "crypto")];
       rows.push({
         title: n.title, side: n.side, score: n.score, ts: n.ts, link: n.link,
