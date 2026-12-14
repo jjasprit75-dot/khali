@@ -2410,7 +2410,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       // Prefer already-cached candle series (sync path)
       ["15m", "1h", "4h", "5m"].forEach(tf => {
         const key = sym + "|" + tf;
-        const c = typeof candleCache !== "undefined" ? candleCache[key] : null;
+        let c = null;
+        try { c = candleCache[key]; } catch {}
         if (c && c.data && c.data.length >= 40) {
           candles[key] = c.data.slice(-(tf === "15m" || tf === "5m" ? 120 : 80));
         }
@@ -2543,17 +2544,22 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     let pattern = null;
     let ind15 = null;
     if (closed15.length >= 52) {
-      ind15 = indicators(closed15);
-      const i = closed15.length - 1;
-      const quals = qualified(closed15, ind15, i);
-      // Prefer patterns that agree with trendDir
-      const aligned = trendDir !== 0 ? quals.filter(q => (q.side === "L" ? 1 : -1) === trendDir) : quals;
-      const pool = aligned.length ? aligned : quals;
-      if (pool.length) {
-        pattern = pool.sort((a, b) => (b.vol || 0) - (a.vol || 0))[0];
-        reasons.push("15m pattern: " + pattern.name + (pattern.loc ? " (" + pattern.loc + ")" : ""));
-      } else {
-        rejectReasons.push("no qualified 15m pattern on last closed candle");
+      try {
+        ind15 = indicators(closed15);
+        const i = closed15.length - 1;
+        const quals = qualified(closed15, ind15, i);
+        // Prefer patterns that agree with trendDir
+        const aligned = trendDir !== 0 ? quals.filter(q => (q.side === "L" ? 1 : -1) === trendDir) : quals;
+        const pool = aligned.length ? aligned : quals;
+        if (pool.length) {
+          pattern = pool.sort((a, b) => (b.vol || 0) - (a.vol || 0))[0];
+          reasons.push("15m pattern: " + pattern.name + (pattern.loc ? " (" + pattern.loc + ")" : ""));
+        } else {
+          rejectReasons.push("no qualified 15m pattern on last closed candle");
+        }
+      } catch (err) {
+        rejectReasons.push("pattern engine error");
+        ind15 = null;
       }
     }
 
@@ -2638,10 +2644,21 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (atr1h && px && atr1h / px > 0.08) rejectReasons.push("volatility extremely high — reduce size / skip");
 
     // --- Decide side ---
+    // Prefer full confluence (HTF + pattern + 5m). If 5m data is missing (not opposing),
+    // still allow a tradeable decision at lower confidence so the engine is usable
+    // before the first 5m refresh completes.
     let side = "WAIT";
-    if (trendDir === 1 && pattern && pattern.side === "L" && entry5Ok && priceFresh) side = "BUY";
-    else if (trendDir === -1 && pattern && pattern.side === "S" && entry5Ok && priceFresh) side = "SELL";
-    else if (trendDir !== 0 && entry5Ok && priceFresh && nearLevel && volOk && !pattern) {
+    const entry5Oppose = !!(entry5 && entry5.dir && trendDir && entry5.dir !== trendDir &&
+      entry5.candleCloseAt && (now - entry5.candleCloseAt) <= 2 * (TFSEC["5m"] || 300) * 1000);
+    if (entry5Oppose) {
+      // already recorded in rejectReasons above when applicable
+    } else if (trendDir === 1 && pattern && pattern.side === "L" && priceFresh) {
+      side = "BUY";
+      if (!entry5Ok) reasons.push("5m confirm soft (awaiting closed trigger)");
+    } else if (trendDir === -1 && pattern && pattern.side === "S" && priceFresh) {
+      side = "SELL";
+      if (!entry5Ok) reasons.push("5m confirm soft (awaiting closed trigger)");
+    } else if (trendDir !== 0 && entry5Ok && priceFresh && nearLevel && volOk && !pattern) {
       // Structure + level + confirmation without classic pattern name still allowed at lower confidence
       side = trendDir > 0 ? "BUY" : "SELL";
       reasons.push("structure + level + 5m confirm (no named pattern)");
@@ -2693,6 +2710,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (t15 === trendDir) confidence += 4;
       if (pattern) confidence += 8;
       if (entry5Ok) confidence += 6;
+      else confidence -= 5; // soft 5m path
       if (volOk) confidence += 4;
       if (nearLevel) confidence += 4;
       if (sweep) confidence += 3;
@@ -2776,8 +2794,10 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const side = d.side === "BUY" ? "L" : "S";
       const page = GOLD_SET.has(d.n) ? "gold" : "crypto";
       const m = ALL.find(x => x.s === d.symbol) || { s: d.symbol, n: d.n };
+      // Stable id per symbol+side+pattern so re-scans update the same card instead of spawning duplicates
+      const patKey = (d.structure.pattern15m || d.structure.label || "struct").replace(/\s+/g, "_").slice(0, 24);
       out.push({
-        id: "a|" + d.symbol + "|" + (d.structure.pattern15m || "struct") + "|" + Math.floor((d.ts || Date.now()) / 60000),
+        id: "a|" + d.symbol + "|" + d.side + "|" + patKey,
         title: (d.structure.pattern15m || "Structure setup") + " · autonomous · " + d.n,
         symbol: d.n,
         n: d.n,
@@ -3054,9 +3074,12 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }
     box.innerHTML = list.map(n => {
       const isNews = String(n.id || "").startsWith("n|") || n.cat === "news" || (n.tags && n.tags.some(t => ["Regulation","Macro","Flow","Security","Price","Gold","World","Election"].includes(t)));
+      const isAuto = String(n.id || "").startsWith("a|") || (n.tags && n.tags.includes("Autonomous"));
       const lab = isNews
         ? (n.side === "L" ? "News Long" : "News Short")
-        : (n.side === "L" ? "Long" : "Short");
+        : isAuto
+          ? (n.side === "L" ? "Auto Long" : "Auto Short")
+          : (n.side === "L" ? "Long" : "Short");
       const t = n.link
         ? `<a class="sig-title" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} ↗</a>`
         : `<span class="sig-title">${esc(n.title)}</span>`;
@@ -3065,7 +3088,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       const hot = n.score >= 90 || isLive, fresh = hot && !(tr && tr.done) && Date.now() - n.ts < 10 * 60e3;
       const stale = false;
       const hy = stale ? (n.hypo.res === "win" ? ["missed-win", "MISSED · target was hit (+1.5R)"] : n.hypo.res === "loss" ? ["missed-loss", "MISSED · stop was hit (-1R)"] : ["missed-open", "MISSED · still running"]) : null;
-      const badge = (isLive ? '<span class="tag live-tag">● LIVE</span>' : "") + (fresh ? '<span class="tag new-tag">NEW</span>' : "") + (isNews ? '<span class="tag" style="background:var(--ac-bg);color:var(--ac);border-color:var(--ac)">NEWS</span>' : "") + (hy ? `<span class="tag ${hy[0]}">${hy[1]}</span>` : "");
+      const badge = (isLive ? '<span class="tag live-tag">● LIVE</span>' : "") + (fresh ? '<span class="tag new-tag">NEW</span>' : "") + (isNews ? '<span class="tag" style="background:var(--ac-bg);color:var(--ac);border-color:var(--ac)">NEWS</span>' : "") + (isAuto ? '<span class="tag" style="background:var(--gold-bg);color:var(--gold);border-color:var(--gold)">AUTO</span>' : "") + (hy ? `<span class="tag ${hy[0]}">${hy[1]}</span>` : "");
       return `<article class="sig ${n.side}${hot ? " hot" : ""}${fresh ? " fresh" : ""}">
         <div class="sig-side">${n.side === "L" ? "▲ " : "▼ "}${lab}</div>
         <div>${t}<div class="sig-meta">${badge}<span>${ago(n.ts)}</span>${n.note ? `<span class="tag">${esc(n.note)}</span>` : ""}${confHtml}</div></div>
@@ -3217,10 +3240,13 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }
     box.innerHTML = list.map(n => {
       const isNews = String(n.id || "").startsWith("n|") || n.cat === "news";
-      const lab = isNews ? (n.side === "L" ? "News Long" : "News Short") : (n.side === "L" ? "Long" : "Short");
+      const isAuto = String(n.id || "").startsWith("a|") || (n.tags && n.tags.includes("Autonomous"));
+      const lab = isNews ? (n.side === "L" ? "News Long" : "News Short")
+        : isAuto ? (n.side === "L" ? "Auto Long" : "Auto Short")
+        : (n.side === "L" ? "Long" : "Short");
       const tr = trades[n.id + "|" + n.page], isLive = !!tr && !tr.done;
       const hot = n.score >= 90 || isLive;
-      const badge = (isLive ? '<span class="tag live-tag">● LIVE</span>' : "") + (isNews ? '<span class="tag" style="background:var(--ac-bg);color:var(--ac);border-color:var(--ac)">NEWS</span>' : "");
+      const badge = (isLive ? '<span class="tag live-tag">● LIVE</span>' : "") + (isNews ? '<span class="tag" style="background:var(--ac-bg);color:var(--ac);border-color:var(--ac)">NEWS</span>' : "") + (isAuto ? '<span class="tag" style="background:var(--gold-bg);color:var(--gold);border-color:var(--gold)">AUTO</span>' : "");
       const title = n.link
         ? `<a class="sig-title" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} ↗</a>`
         : `<span class="sig-title">${esc(n.title)}</span>`;
@@ -3298,7 +3324,20 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (trades[key] || n.side === "U") return;
     const m = assetFor(n, n.page), p = m && state.prices[m.s];
     if (!p) return;
-    const e = p.px, lv = getTradeLevels(m.s, e, n.side, n.tf || "1h");
+    // Prefer autonomous agent levels when present and still near the market
+    let e = p.px, lv = getTradeLevels(m.s, e, n.side, n.tf || "1h");
+    if (n.agent && n.agent.entry > 0 && n.agent.sl != null && n.agent.tp1 != null) {
+      const drift = Math.abs(p.px - n.agent.entry) / p.px;
+      if (drift < 0.012) { // within ~1.2% of agent entry
+        e = n.agent.entry;
+        lv = {
+          sl: n.agent.sl,
+          tp1: n.agent.tp1,
+          tp2: n.agent.tp2 != null ? n.agent.tp2 : n.agent.tp1,
+          mode: "AUTO"
+        };
+      }
+    }
     trades[key] = {
       id: n.id, page: n.page, title: n.title, tags: n.tags || [], side: n.side, sym: m.s, n: m.n,
       link: n.link || "", score: n.score || 80,
@@ -4378,6 +4417,11 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       })));
       // Keep 5m entry triggers fresh for autonomous + pattern confluence filters
       try { await refreshEntry5Triggers(); } catch {}
+      // Force a full agent cycle now that MTF + 5m data are warm
+      try {
+        runAutonomousAgent(ALL.map(m => m.s), true);
+        evaluate();
+      } catch {}
     } finally { busyMtf = false; }
   }
   function renderMTF() {
@@ -4557,8 +4601,12 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       (n.tags && n.tags.some(t => ["News", "Macro", "Breaking", "Regulation", "World", "Election", "Calendar"].includes(t)))));
   }
   function isPatternOrigin(n) {
-    return !!(n && (String(n.id || "").startsWith("p|") || n.cat === "pattern" ||
-      (n.tags && n.tags.some(t => ["Pattern", "Candle", "Confirmed"].includes(t)))));
+    return !!(n && (
+      String(n.id || "").startsWith("p|") ||
+      String(n.id || "").startsWith("a|") ||
+      n.cat === "pattern" ||
+      (n.tags && n.tags.some(t => ["Pattern", "Candle", "Confirmed", "Autonomous", "Structure"].includes(t)))
+    ));
   }
 
   /* ---- Candle Pattern Agent ---- */
@@ -4742,8 +4790,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }
   }, 30000);
 
-  /* ==========================================================================
-     HIGH-SPEED SCHEDULER & TELEMETRY LOOP
   /* ==========================================================================
      HIGH-SPEED SCHEDULER & TELEMETRY LOOP
      ========================================================================== */
