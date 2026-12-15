@@ -525,7 +525,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </svg>
       </div>
       <span>Trade Signals</span>
-      <small>Final v51 · Autonomous</small>
+      <small>Final v52 · VPS</small>
     </div>
 
     <div class="feeds" aria-label="Data feed status">
@@ -1586,13 +1586,17 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   (function restoreBoot() {
     try {
       const c = load("ts_boot_v2", "{}");
-      if (!c.at || Date.now() - c.at > 24 * 3600e3) return; // keep cache up to 24h
+      if (!c.at || Date.now() - c.at > 48 * 3600e3) return; // local cache up to 48h
       state.bt = Object.assign({}, c.bt || {}, state.bt);
       state.mtf = Object.assign({}, c.mtf || {}, state.mtf);
       state.atrCache = Object.assign({}, c.atr || {}, state.atrCache);
       state.atr15Cache = Object.assign({}, c.atr15 || {}, state.atr15Cache);
-      state.pats = (c.pats || []).filter(p => Date.now() - p.ts < 12 * 3600e3 && (p.tags || []).includes("Confirmed"));
-      // restore last known prices so cards appear immediately (even offline)
+      if (c.entry5) state.entry5Cache = Object.assign({}, c.entry5 || {}, state.entry5Cache);
+      // restore patterns / autonomous signals (Confirmed or Autonomous)
+      state.pats = (c.pats || []).filter(p =>
+        p && p.ts && Date.now() - p.ts < 48 * 3600e3 &&
+        ((p.tags || []).includes("Confirmed") || (p.tags || []).includes("Autonomous") || String(p.id || "").startsWith("a|"))
+      );
       if (c.prices && typeof c.prices === "object") {
         Object.entries(c.prices).forEach(([sym, p]) => {
           if (p && p.px > 0) {
@@ -1618,7 +1622,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         mtf: state.mtf,
         atr: state.atrCache,
         atr15: state.atr15Cache,
-        pats: (state.pats || []).slice(0, 80),
+        entry5: state.entry5Cache,
+        pats: (state.pats || []).slice(0, 100),
         prices,
         sparks
       }));
@@ -1627,37 +1632,116 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   setInterval(saveBoot, 15000); // lighter: less frequent localStorage writes
   addEventListener("pagehide", () => { saveBoot(); saveRawNews(); saveSeen(); saveSeenNews(); });
 
-  /* ---- Catch-up: load what happened while the page was closed (needs the signal server) ---- */
-  const SERVER_URL = (() => {
-    try { const q = new URLSearchParams(location.search).get("server"); if (q) store.set("ts_server", q.trim().replace(/\/+$/, "")); } catch {}
+  /* ---- Catch-up: load what happened while the page was closed (needs the VPS worker) ---- */
+  let SERVER_URL = (() => {
+    try {
+      const q = new URLSearchParams(location.search).get("server");
+      if (q) store.set("ts_server", q.trim().replace(/\/+$/, ""));
+    } catch {}
     return store.get("ts_server", "");
   })();
+  function setServerUrl(url) {
+    SERVER_URL = String(url || "").trim().replace(/\/+$/, "");
+    store.set("ts_server", SERVER_URL);
+    return SERVER_URL;
+  }
   const lastOpen = +store.get("ts_lastopen", "0") || 0;
   setInterval(() => store.set("ts_lastopen", String(Date.now())), 20000);
   addEventListener("pagehide", () => store.set("ts_lastopen", String(Date.now())));
+
   async function catchUpFromServer(announce) {
-    if (!SERVER_URL) return;
-    try {
-      const j = await (await fetchT(SERVER_URL + "/api/boot", 6000)).json();
-      // trend matrix, backtests and signals: only fill what this device does not have yet (its own fresh data wins)
-      Object.entries(j.bt || {}).forEach(([k, v]) => { if (!state.bt[k] || (v.ts || 0) > (state.bt[k].ts || 0)) state.bt[k] = v; });
-      Object.entries(j.mtf || {}).forEach(([s, v]) => { state.mtf[s] = Object.assign({}, v, state.mtf[s] || {}); });
-      Object.entries(j.atr || {}).forEach(([s, v]) => { if (!state.atrCache[s]) state.atrCache[s] = v; });
-      Object.entries(j.atr15 || {}).forEach(([s, v]) => { if (!state.atr15Cache[s]) state.atr15Cache[s] = v; });
-      const have = new Set(state.pats.map(p => p.id));
-      (j.pats || []).forEach(p => { if (p && p.id && !have.has(p.id) && Date.now() - p.ts < 12 * 3600e3 && (p.tags || []).includes("Confirmed")) state.pats.push(p); });
-      bootDirty = true; renderMTF(); evaluate();
-      const items = (j.news || []).filter(x => x && x.id && x.title);
-      if (!items.length) return;
-      const known = new Set((state.rawNews || []).map(i => i.id));
-      const missed = items.filter(x => !known.has(x.id) && x.side !== "U");
-      ingestNews(items);
-      if (announce && missed.length) {
-        const oldest = Math.min(...missed.map(x => x.ts || Date.now()));
-        const hrs = (Date.now() - oldest) / 3600e3;
-        toast(`Caught up: ${missed.length} headline${missed.length > 1 ? "s" : ""} from the last ${hrs < 1 ? Math.max(1, Math.round(hrs * 60)) + " min" : hrs.toFixed(1) + " h"}`);
+    if (!SERVER_URL) {
+      if (announce) {
+        // Only nudge once per session when gap is large
+        const gap = lastOpen ? Date.now() - lastOpen : 0;
+        if (gap > 6 * 3600e3 && !state._serverNudge) {
+          state._serverNudge = true;
+          toast("No background server configured. Add ?server=https://your-vps:8787 or set it in Feed Health.", "err");
+        }
       }
-    } catch {}
+      return;
+    }
+    try {
+      const j = await (await fetchT(SERVER_URL + "/api/boot", 10000)).json();
+      if (!j || typeof j !== "object") throw new Error("empty boot");
+
+      // Prices: use server if local is stale/missing
+      Object.entries(j.prices || {}).forEach(([sym, p]) => {
+        if (!p || !(p.px > 0)) return;
+        const local = state.prices[sym];
+        if (!local || !local.ts || (p.ts || 0) > local.ts) {
+          state.prices[sym] = Object.assign({}, p, { src: (p.src || "server") + " (server)" });
+          updateCard(sym);
+        }
+      });
+
+      Object.entries(j.bt || {}).forEach(([k, v]) => {
+        if (!state.bt[k] || (v.ts || 0) > (state.bt[k].ts || 0)) state.bt[k] = v;
+      });
+      Object.entries(j.mtf || {}).forEach(([s, v]) => {
+        state.mtf[s] = Object.assign({}, state.mtf[s] || {}, v);
+      });
+      Object.entries(j.atr || {}).forEach(([s, v]) => {
+        if (v > 0 && (!state.atrCache[s] || (j.at || 0) > 0)) state.atrCache[s] = v;
+      });
+      Object.entries(j.atr15 || {}).forEach(([s, v]) => {
+        if (v > 0) state.atr15Cache[s] = v;
+      });
+      Object.entries(j.entry5 || {}).forEach(([s, v]) => {
+        if (v && (!state.entry5Cache[s] || (v.ts || 0) >= (state.entry5Cache[s].ts || 0)))
+          state.entry5Cache[s] = v;
+      });
+
+      // Signals / patterns — merge by id, keep newest, 48h window
+      const have = new Map((state.pats || []).map(p => [p.id, p]));
+      let newPats = 0;
+      (j.pats || []).forEach(p => {
+        if (!p || !p.id || !p.ts) return;
+        if (Date.now() - p.ts > 48 * 3600e3) return;
+        const prev = have.get(p.id);
+        if (!prev || (p.ts >= (prev.ts || 0))) {
+          if (!prev) newPats++;
+          have.set(p.id, p);
+        }
+      });
+      state.pats = Array.from(have.values()).sort((a, b) => b.ts - a.ts).slice(0, 120);
+
+      // Worker decisions for Agents panel
+      if (Array.isArray(j.decisions) && j.decisions.length) {
+        state.lastAgentResult = {
+          type: "ANALYSIS_RESULT",
+          requestId: "server-boot",
+          decisions: j.decisions,
+          meta: { processedAt: j.lastCycleAt || j.at || Date.now(), latencyMs: 0, version: "vps-worker" }
+        };
+      }
+
+      bootDirty = true;
+      renderMTF();
+      evaluate();
+
+      // News catch-up (48h)
+      const items = (j.news || []).filter(x => x && x.id && x.title && x.ts && Date.now() - x.ts < 48 * 3600e3);
+      const known = new Set((state.rawNews || []).map(i => i.id));
+      const missed = items.filter(x => !known.has(x.id));
+      if (items.length) ingestNews(items);
+
+      if (announce) {
+        const parts = [];
+        if (missed.length) parts.push(missed.length + " headline" + (missed.length > 1 ? "s" : ""));
+        if (newPats) parts.push(newPats + " signal" + (newPats > 1 ? "s" : ""));
+        const age = j.lastCycleAt ? Math.round((Date.now() - j.lastCycleAt) / 60000) : null;
+        if (parts.length) {
+          toast("Caught up from server: " + parts.join(" · ") + (age != null ? " · worker " + age + "m ago" : ""));
+        } else if (j.worker) {
+          toast("Server online · worker up " + Math.round((j.worker.uptimeSec || 0) / 3600) + "h · no new items");
+        }
+      }
+      try { renderHealth(); } catch {}
+    } catch (e) {
+      if (announce) toast("Background server unreachable (" + SERVER_URL + ")", "err");
+      console.warn("catchUpFromServer", e);
+    }
   }
 
   async function runSource(i) {
@@ -2986,7 +3070,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     return { ...n, page, score: finalScore, confluence: confTags, passFilter };
   }
 
-  const SIGNAL_FRESH_MS = 6 * 3600e3; // keep signals visible for 6 hours after they appear (was 30 min)
+  const SIGNAL_FRESH_MS = 48 * 3600e3; // keep signals visible up to 48h (catch-up after a day away)
   function pageItems(page) {
     const base = allItems().filter(n => onPage(n, page)).filter(n => {
       const t = trades[n.id + "|" + page];
@@ -4436,9 +4520,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }).join("");
   }
 
-  /* Live setup diagnostics: 4H+1H trend -> 15M setup -> closed 5M entry trigger. */
-  let diagBusy = false;
-
   async function refreshFxRate() {
     const srcs = [
       async () => (await (await fetchT("https://open.er-api.com/v6/latest/USD", 6000)).json()).rates.INR,
@@ -4478,7 +4559,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     catch (e) { markH(n, false, 0, String((e && e.message) || e)); throw e; }
   }
   function renderHealth() {
-    // Anonymize resource names for privacy (do not expose feed providers)
     const labelOf = n => {
       if (n.startsWith("WS:")) return "Live Price Stream";
       if (n.startsWith("Derivs:")) return "Derivatives Data";
@@ -4489,7 +4569,6 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (n.includes("World news")) return "World News";
       return "Data Source";
     };
-    // Group and show status without revealing exact providers
     const groups = {};
     KNOWN.forEach(n => {
       const lab = labelOf(n);
@@ -4502,7 +4581,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         else if (h.fails) g.fail++;
       }
     });
-    $("health").innerHTML = Object.entries(groups).map(([lab, g]) => {
+    const feedRows = Object.entries(groups).map(([lab, g]) => {
       const allOk = g.ok === g.total && g.ok > 0;
       const someOk = g.ok > 0;
       const led = allOk ? "g" : someOk ? "y" : g.fail ? "r" : "";
@@ -4511,6 +4590,53 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         : someOk ? `${g.ok}/${g.total} working` : `Failing (${g.fail} issues)`;
       return `<div class="cal-item"><div style="display:flex;gap:10px;align-items:center"><i class="led ${led}"></i><span class="cal-t">${esc(lab)}</span></div><span class="cal-m mono">${txt}</span></div>`;
     }).join("");
+
+    const srv = SERVER_URL || "";
+    $("health").innerHTML = `
+      <div class="panel" style="padding:14px 16px;margin-bottom:12px;border-left:4px solid var(--gold)">
+        <div style="font-weight:800;margin-bottom:6px">Background server (VPS worker)</div>
+        <div class="mu" style="font-size:12.5px;margin-bottom:10px;line-height:1.5">
+          A browser tab cannot scan markets while closed. Run the worker on a VPS 24/7, then point this dashboard at it.
+          Next open will catch up news + signals from the last 48 hours.
+        </div>
+        <div class="tools" style="margin:0;gap:8px">
+          <input id="srv-url" type="url" placeholder="https://your-vps-ip:8787" value="${esc(srv)}" style="flex:1;min-width:180px;height:34px">
+          <button type="button" class="sm primary" id="srv-save">Save</button>
+          <button type="button" class="sm" id="srv-test">Test &amp; Catch up</button>
+          <button type="button" class="sm" id="srv-clear">Clear</button>
+        </div>
+        <div id="srv-status" class="mu mono" style="font-size:12px;margin-top:8px">${srv ? "Configured: " + esc(srv) : "Not configured — local only while this tab is open"}</div>
+      </div>
+      <h3 style="margin-top:4px">Live feed status</h3>
+      ${feedRows || '<div class="idle" style="margin:8px 0"><i></i>No feed checks yet</div>'}`;
+
+    const status = $("srv-status");
+    $("srv-save").onclick = () => {
+      const v = setServerUrl($("srv-url").value);
+      status.textContent = v ? "Saved: " + v : "Cleared";
+      toast(v ? "Server URL saved" : "Server cleared");
+    };
+    $("srv-clear").onclick = () => {
+      setServerUrl("");
+      $("srv-url").value = "";
+      status.textContent = "Not configured — local only while this tab is open";
+      toast("Server cleared");
+    };
+    $("srv-test").onclick = async () => {
+      const v = setServerUrl($("srv-url").value);
+      if (!v) { toast("Enter a server URL first", "err"); return; }
+      status.textContent = "Contacting " + v + " …";
+      try {
+        const h = await (await fetchT(v + "/api/health", 6000)).json();
+        status.textContent = "Online · uptime " + Math.round((h.uptimeSec || 0) / 60) + "m · news " + (h.news || 0) + " · signals " + (h.pats || 0);
+        toast("Server healthy — catching up…");
+        await catchUpFromServer(true);
+        evaluate();
+      } catch (e) {
+        status.textContent = "Unreachable: " + v;
+        toast("Server unreachable", "err");
+      }
+    };
   }
 
   function onTab(id) {
