@@ -526,7 +526,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </svg>
       </div>
       <span>Trade Signals</span>
-      <small>Final v53 · Catch-up</small>
+      <small>Final v56 · Local</small>
     </div>
 
     <div class="feeds" aria-label="Data feed status">
@@ -601,7 +601,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   <!-- OVERVIEW: next 3 upcoming meetings (only on Overview tab) -->
   <div id="ov-meet">
-    <h3>Upcoming Meetings</h3>
+    <h3>Next / Closed Meetings</h3>
     <div class="panel" id="ov-meet-box"><div class="idle" style="margin:12px 0"><i></i>Loading calendar…</div></div>
   </div>
 
@@ -746,8 +746,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   <section class="pane" id="pane-cal" role="tabpanel" aria-labelledby="tab-cal">
     <div class="tools">
       <div class="seg" id="cal-flt" aria-label="Calendar filter">
-        <button data-cf="upcoming" class="on" type="button">Upcoming</button>
-        <button data-cf="past" type="button">Done / Past</button>
+        <button data-cf="upcoming" class="on" type="button">Next</button>
+        <button data-cf="past" type="button">Closed</button>
         <button data-cf="high" type="button">High Impact Only</button>
         <button data-cf="all" type="button">All</button>
       </div>
@@ -849,6 +849,18 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   <!-- PANE 6: FEED HEALTH DIAGNOSTICS -->
   <section class="pane" id="pane-health" role="tabpanel" aria-labelledby="tab-health">
+    <div class="panel" style="padding:14px 16px;margin-bottom:12px;border-left:4px solid var(--up)">
+      <div style="font-weight:800;margin-bottom:6px">Local mode (built-in · no VPS)</div>
+      <div class="mu" style="font-size:12.5px;line-height:1.5;margin-bottom:10px">
+        Everything runs in this file. On every open it restores the last 48h of cache and re-fetches news, calendar, patterns and signals.
+      </div>
+      <button type="button" class="sm primary" id="btn-local-catchup">Run catch-up now</button>
+      <span id="srv-status" class="mu mono" style="font-size:12px;margin-left:10px">Local · no external server needed</span>
+      <input id="srv-url" type="hidden" value="">
+      <button type="button" id="srv-save" hidden></button>
+      <button type="button" id="srv-test" hidden></button>
+      <button type="button" id="srv-clear" hidden></button>
+    </div>
     <div class="panel" id="health"></div>
   </section>
 
@@ -1069,7 +1081,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   $("btn-focus").onclick = toggleFocus;
   document.addEventListener("keydown", e => {
     if (e.key === "Escape") closeModal();
-    if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) toggleFocus();
+    if (e.key && String(e.key).toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && e.target && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "")) toggleFocus();
   });
 
   /* ==========================================================================
@@ -1228,7 +1240,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }
   }, { once: true });
   function toItem(title, link, ts, sourceName = "") {
-    title = String(title || "").trim();
+    title = String(title == null ? "" : title).trim();
     if (!title) return null;
     let cat = "crypto";
     if (/\b(fed|fomc|powell|cpi|pce|rates?|macro|inflation|nfp|treasury)\b/i.test(title)) cat = "macro";
@@ -1239,53 +1251,27 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     return { id: "n|" + title.toLowerCase().slice(0, 70), title, link: safeUrl(link), cat, ts: t, sourceName: src, sources: src ? [src] : [], ...score(title) };
   }
 
-  const CRYPTOPANIC_KEY = ""; // optional: paste a free key from cryptopanic.com to switch on that source
-  const NEWS_NAMES = ["News: cryptocurrency.cv", "News: CryptoCompare", "News: CryptoCompare BTC/ETH wire", "RSS: CoinDesk", "RSS: CoinTelegraph", "RSS: Bitcoin Magazine", "Binance announcements", "World news: GDELT"].concat(CRYPTOPANIC_KEY ? ["News: CryptoPanic BTC/ETH"] : []);
-  const NEWS_SOURCES = [
-    async () => {
-      const j = await (await fetchT("https://cryptocurrency.cv/api/news?limit=35", 4500)).json();
-      const arr = j.articles || j.data || (Array.isArray(j) ? j : []);
-      return arr.map(a => toItem(a.title || a.headline, a.link || a.url, Date.parse(a.pubDate || a.published_at || a.publishedAt || ""), a.source || "cryptocurrency.cv"));
-    },
-    async () => {
-      const j = await (await fetchT("https://min-api.cryptocompare.com/data/v2/news/?lang=EN", 4500)).json();
-      return (j.Data || []).slice(0, 45).map(a => toItem(a.title, a.url, a.published_on ? a.published_on * 1000 : 0, (a.source_info && a.source_info.name) || a.source || "CryptoCompare"));
-    },
-    async () => {
-      const j = await (await fetchT("https://min-api.cryptocompare.com/data/v2/news/?lang=EN&categories=BTC,ETH,Regulation,Market,Trading", 4500)).json();
-      return (j.Data || []).slice(0, 40).map(a => toItem(a.title, a.url, a.published_on ? a.published_on * 1000 : 0, (a.source_info && a.source_info.name) || "CryptoCompare wire"));
-    },
-    async () => {
-      const j = await (await fetchT("https://api.rss2json.com/v1/api.json?rss_url=https%3A%2F%2Fwww.coindesk.com%2Farc%2Foutboundfeeds%2Frss%2F", 4500)).json();
-      return (j.items || []).slice(0, 25).map(a => toItem(a.title, a.link, Date.parse(a.pubDate || ""), "CoinDesk"));
-    },
-    async () => {
-      const j = await (await fetchT("https://api.rss2json.com/v1/api.json?rss_url=https%3A%2F%2Fcointelegraph.com%2Frss", 4500)).json();
-      return (j.items || []).slice(0, 25).map(a => toItem(a.title, a.link, Date.parse(a.pubDate || ""), "CoinTelegraph"));
-    },
-    async () => {
-      const j = await (await fetchT("https://api.rss2json.com/v1/api.json?rss_url=https%3A%2F%2Fbitcoinmagazine.com%2F.rss%2Ffull%2F", 4500)).json();
-      return (j.items || []).slice(0, 25).map(a => toItem(a.title, a.link, Date.parse(a.pubDate || ""), "Bitcoin Magazine"));
-    },
-    async () => {
-      const j = await (await fetchT("https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=15", 4500)).json();
-      const arr = (j.data && j.data.catalogs && j.data.catalogs[0] && j.data.catalogs[0].articles) || [];
-      return arr.map(a => toItem(a.title, "https://www.binance.com/en/support/announcement/" + (a.code || ""), a.releaseDate || 0, "Binance"));
-    },
-    async () => {
-      const q = encodeURIComponent('(bitcoin OR ethereum OR crypto OR ETF OR election OR ceasefire OR war OR sanctions OR tariffs OR "central bank" OR "interest rate" OR RBI OR Fed) sourcelang:english');
-      const j = await (await fetchT(`https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=75&timespan=24h&sort=datedesc`, 6000)).json();
-      return (j.articles || []).map(a => {
-        const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(a.seendate || "");
-        return toItem(a.title, a.url, m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : 0, a.domain || "GDELT");
-      });
-    }
-  ];
-
-  if (CRYPTOPANIC_KEY) NEWS_SOURCES.push(async () => {
-    const j = await (await fetchT(`https://cryptopanic.com/api/v1/posts/?auth_token=${encodeURIComponent(CRYPTOPANIC_KEY)}&currencies=BTC,ETH&public=true`, 4500)).json();
-    return (j.results || []).map(a => toItem(a.title, a.url, Date.parse(a.published_at || ""), (a.source && a.source.title) || "CryptoPanic"));
+  /* Reliable news stack only (broken GDELT / rss2json / Binance CMS / BM RSS removed).
+     RSS is loaded via CORS relays; JSON APIs are direct. */
+  const NEWS_NAMES = [];
+  const NEWS_SOURCES = [];
+  const NEWS_MIN_MS = [];
+  function addNewsSource(name, minMs, fn) {
+    NEWS_NAMES.push(name);
+    NEWS_SOURCES.push(fn);
+    NEWS_MIN_MS.push(minMs);
+  }
+  addNewsSource("News: CryptoCompare", 8000, async () => {
+    const j = await (await fetchT("https://min-api.cryptocompare.com/data/v2/news/?lang=EN", 6000)).json();
+    return (j.Data || []).slice(0, 45).map(a => toItem(a.title, a.url, a.published_on ? a.published_on * 1000 : 0, (a.source_info && a.source_info.name) || a.source || "CryptoCompare"));
   });
+  addNewsSource("News: CryptoCompare wire", 10000, async () => {
+    const j = await (await fetchT("https://min-api.cryptocompare.com/data/v2/news/?lang=EN&categories=BTC,ETH,Regulation,Market,Trading", 6000)).json();
+    return (j.Data || []).slice(0, 40).map(a => toItem(a.title, a.url, a.published_on ? a.published_on * 1000 : 0, (a.source_info && a.source_info.name) || "CryptoCompare wire"));
+  });
+
+  // RSS / world via relay (replaces GDELT + rss2json)
+  // Registered after RELAYS + parseFeedXml below.
 
 
   const RE_BTC = /\b(bitcoin|btc)\b/i, RE_ETH = /\b(ethereum|ether|eth)\b/i;
@@ -1294,7 +1280,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   const RE_OTHER = /\b(solana|sol|xrp|ripple|doge(coin)?|cardano|ada|bnb|polygon|matic|avalanche|avax|shiba|pepe|tron|trx|litecoin|chainlink|sui|aptos|toncoin|cosmos|arbitrum|uniswap|aave|memecoin|altcoins?)\b/i;
   const RE_EXCH = /\b(binance|coinbase|bybit|okx|kraken)\b/i;
   function targetsFor(it) {
-    const t = it.title, out = [];
+    const t = String((it && it.title) || ""), out = [];
+    if (!t) return out;
     const btc = RE_BTC.test(t), eth = RE_ETH.test(t), gold = RE_GOLD.test(t), macro = RE_MACRO.test(t), exch = RE_EXCH.test(t);
     if (RE_OTHER.test(t) && !btc && !eth && !gold && !macro) return [];
     if (it.tags && it.tags.includes("Security") && !(btc || eth || exch)) return [];
@@ -1353,24 +1340,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   const derivCache = {};
   async function getDeriv(sym) {
-    const c = derivCache[sym];
-    if (c && Date.now() - c.at < 120000) return c;
-    const r = { fund: null, oiChg: null, at: Date.now() };
-    let ok = false;
-    try {
-      const j = await (await fetchT("https://fapi.binance.com/fapi/v1/premiumIndex?symbol=" + sym, 4000)).json();
-      if (j && isFinite(+j.lastFundingRate)) { r.fund = +j.lastFundingRate; ok = true; }
-    } catch {}
-    try {
-      const j = await (await fetchT("https://fapi.binance.com/futures/data/openInterestHist?symbol=" + sym + "&period=15m&limit=5", 4000)).json();
-      if (Array.isArray(j) && j.length >= 2) {
-        const a = +j[0].sumOpenInterest, b = +j[j.length - 1].sumOpenInterest;
-        if (a > 0 && isFinite(b)) { r.oiChg = (b - a) / a * 100; ok = true; }
-      }
-    } catch {}
-    markH("Derivs: Binance Futures", ok, 0, ok ? "" : "no futures data");
-    derivCache[sym] = r;
-    return r;
+    // Derivatives feed removed (unreliable from browser CORS). Kept as no-op for compatibility.
+    return { fund: null, oiChg: null, at: Date.now(), src: "" };
   }
 
   async function priceConfirm(m, side, ts) {
@@ -1473,17 +1444,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       }
       if (pc.fails.length) { setGate(i, "NO TRADE", pc.fails[0]); return null; }
 
-      let adjD = 0; const dn = [];
-      const dv = await getDeriv(m.s);
-      if (dv.fund != null) {
-        if (d > 0 && dv.fund >= 0.0005) { adjD -= 6; dn.push("crowded longs, funding " + (dv.fund * 100).toFixed(3) + "%"); }
-        else if (d < 0 && dv.fund <= -0.0005) { adjD -= 6; dn.push("crowded shorts, funding " + (dv.fund * 100).toFixed(3) + "%"); }
-      }
-      if (dv.oiChg != null && pc.pxChg != null && Math.abs(dv.oiChg) >= 0.3 && pc.pxChg * d > 0) {
-        if (dv.oiChg > 0) { adjD += 3; dn.push("OI rising"); } else { adjD -= 2; dn.push("OI falling (weak move)"); }
-      }
       const isSudden = !!(i.sudden || (i.tags && i.tags.includes("Breaking")));
-      const score = Math.round(clamp(58 + Math.min(14, Math.abs(i.raw || 0) * 3) + (i.confirmed ? 5 : 0) + (isSudden ? 4 : 0) + (corroborated ? 4 : 0) + pc.bonus + adjD, 55, 95));
+      const score = Math.round(clamp(58 + Math.min(14, Math.abs(i.raw || 0) * 3) + (i.confirmed ? 5 : 0) + (isSudden ? 4 : 0) + (corroborated ? 4 : 0) + pc.bonus, 55, 95));
       setGate(i, side === "L" ? "LONG" : "SHORT", pc.checks.length + "/4 price checks · " + credibleSourceList(i).length + " credible source(s)");
       return {
         ...i,
@@ -1504,12 +1466,11 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     /* ---- Wide news fan-out: public feeds that browsers cannot read directly are fetched through relay services ---- */
   // Light set of high-value feeds only (was 20+)
   const RSS_FEEDS = [
-    ["Decrypt", "https://decrypt.co/feed", 90e3],
-    ["Federal Reserve", "https://www.federalreserve.gov/feeds/press_all.xml", 180e3],
-    ["CNBC markets", "https://www.cnbc.com/id/100727362/device/rss/rss.html", 120e3],
-    ["ForexLive", "https://www.forexlive.com/feed/news", 90e3],
-    ["Google News: bitcoin", "https://news.google.com/rss/search?q=bitcoin+OR+ethereum&hl=en-US&gl=US&ceid=US:en", 90e3],
-    ["Google News: gold", "https://news.google.com/rss/search?q=gold+price+OR+FOMC+OR+CPI&hl=en-US&gl=US&ceid=US:en", 120e3]
+    ["CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/", 60e3],
+    ["CoinTelegraph", "https://cointelegraph.com/rss", 60e3],
+    ["Decrypt", "https://decrypt.co/feed", 75e3],
+    ["World: Google News crypto", "https://news.google.com/rss/search?q=bitcoin+OR+ethereum+when:1d&hl=en-US&gl=US&ceid=US:en", 75e3],
+    ["World: Google News markets", "https://news.google.com/rss/search?q=Federal+Reserve+OR+FOMC+OR+CPI+OR+bitcoin+ETF+when:1d&hl=en-US&gl=US&ceid=US:en", 90e3]
   ];
   const RELAYS = [
     u => "https://corsproxy.io/?" + encodeURIComponent(u),
@@ -1519,14 +1480,14 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   let relayActive = 0; const relayQ = [];
   const relaySlot = () => new Promise(res => { const go = () => { relayActive++; res(() => { relayActive--; const nx = relayQ.shift(); if (nx) nx(); }); }; relayActive < 3 ? go() : relayQ.push(go); });
   async function relayText(url) {
-    const done = await relaySlot();                                  // lighter: at most 3 concurrent proxy downloads
+    const done = await relaySlot();
     try {
       try { const r = await fetchT(url, 3500); if (r.ok) { const t = await r.text(); if (t.length > 80) return t; } } catch {}
-      let won = false;                                              // relays start one after another (every 1.5s) and stop once one answers
+      let won = false;
       return await Promise.any(RELAYS.map(async (mk, i) => {
-        if (i) await new Promise(r => setTimeout(r, i * 1500));
+        if (i) await new Promise(r => setTimeout(r, i * 1200));
         if (won) throw new Error("not needed");
-        const r = await fetchT(mk(url), 7000);
+        const r = await fetchT(mk(url), 8000);
         if (!r.ok) throw new Error("HTTP " + r.status);
         const t = await r.text(); if (t.length < 80) throw new Error("empty");
         won = true; return t;
@@ -1542,14 +1503,12 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       return toItem(g("title"), String(link).trim(), Date.parse(g("pubDate") || g("published") || g("updated") || g("dc:date")) || 0, name);
     }).filter(Boolean);
   }
-  RSS_FEEDS.forEach(([name, url]) => {
-    NEWS_NAMES.push("Feed: " + name);
-    NEWS_SOURCES.push(async () => parseFeedXml(await relayText(url), name));
+  RSS_FEEDS.forEach(([name, url, gap]) => {
+    addNewsSource("Feed: " + name, Math.max(gap || 90000, 60000), async () => parseFeedXml(await relayText(url), name));
   });
 
-  /* ---- News engine: each source runs on its own clock and shows up the moment its answer arrives ---- */
-  const NEWS_POLL_MS = 2800; // fast news agent
-  const NEWS_MIN_MS = [8000, 8000, 8000, 60000, 60000, 75000, 30000, 120000].concat(CRYPTOPANIC_KEY ? [20000] : []).concat(RSS_FEEDS.map(f => Math.max(f[2], 60000)));   // slower gaps = less load
+  /* ---- News engine ---- */
+  const NEWS_POLL_MS = 2800;
   const newsAt = NEWS_NAMES.map(() => 0), srcBusy = NEWS_NAMES.map(() => false), srcMs = {};
   let newsDirty = false, lastVerify = 0, busyVerify = false;
 
@@ -1643,8 +1602,25 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     } catch {}
     return store.get("ts_server", "");
   })();
+  // Drop placeholder if user saved the example text by mistake
+  if (/your_vps_ip|your-vps|example\.com/i.test(SERVER_URL || "")) {
+    SERVER_URL = "";
+    try { store.set("ts_server", ""); } catch {}
+  }
+  function isPlaceholderServer(url) {
+    const u = String(url || "").toLowerCase();
+    return !u || /your_vps_ip|your-vps|example\.com|changeme/.test(u);
+  }
   function setServerUrl(url) {
-    SERVER_URL = String(url || "").trim().replace(/\/+$/, "");
+    let u = String(url || "").trim().replace(/\/+$/, "");
+    // Auto-prefix http if user pasted only host:port
+    if (u && !/^https?:\/\//i.test(u)) u = "http://" + u;
+    if (isPlaceholderServer(u)) {
+      SERVER_URL = "";
+      store.set("ts_server", "");
+      return "";
+    }
+    SERVER_URL = u;
     store.set("ts_server", SERVER_URL);
     return SERVER_URL;
   }
@@ -1653,17 +1629,8 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   addEventListener("pagehide", () => store.set("ts_lastopen", String(Date.now())));
 
   async function catchUpFromServer(announce) {
-    if (!SERVER_URL) {
-      if (announce) {
-        // Only nudge once per session when gap is large
-        const gap = lastOpen ? Date.now() - lastOpen : 0;
-        if (gap > 6 * 3600e3 && !state._serverNudge) {
-          state._serverNudge = true;
-          toast("No background server configured. Add ?server=https://your-vps:8787 or set it in Feed Health.", "err");
-        }
-      }
-      return;
-    }
+    // Optional only — dashboard is fully local. Never error if no server.
+    if (!SERVER_URL || isPlaceholderServer(SERVER_URL)) return;
     try {
       const j = await (await fetchT(SERVER_URL + "/api/boot", 10000)).json();
       if (!j || typeof j !== "object") throw new Error("empty boot");
@@ -1742,9 +1709,41 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       }
       try { renderHealth(); } catch {}
     } catch (e) {
-      if (announce) toast("Background server unreachable (" + SERVER_URL + ")", "err");
-      console.warn("catchUpFromServer", e);
+      // Silent by default — local mode does not need a worker
+      if (announce) console.warn("catchUpFromServer", e);
     }
+  }
+
+  /** Built-in catch-up when the tab reopens (no VPS required). */
+  async function localCatchUp(announce) {
+    const gapMs = lastOpen ? Date.now() - lastOpen : 0;
+    const cachedNews = (state.rawNews || []).filter(n => n && n.ts && Date.now() - n.ts < 48 * 3600e3).length;
+    const cachedPats = (state.pats || []).length;
+    if (announce) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        toast("Offline · " + cachedNews + " cached news · " + cachedPats + " signals");
+      } else if (gapMs > 5 * 60e3) {
+        const mins = Math.round(gapMs / 60000);
+        const gapLabel = mins < 90 ? mins + " min" : (mins / 60).toFixed(1) + " h";
+        toast("Back after " + gapLabel + " · restoring cache · fetching latest news & calendar…");
+      }
+    }
+    NEWS_NAMES.forEach((_, i) => { newsAt[i] = 0; });
+    try { if (typeof last !== "undefined") last.news = 0; } catch {}
+    try { refreshNews(true); } catch {}
+    try { refreshCal(); } catch {}
+    try { refreshMTFAndATR(); } catch {}
+    try { if (typeof scanPatterns === "function") scanPatterns(); } catch {}
+    setTimeout(() => {
+      try { newsDirty = true; verifyAndEvaluate(); } catch {}
+      try { runAutonomousAgent(MARKETS[state.page].map(m => m.s), true); } catch {}
+      try { evaluate(); renderMoveWhy(); renderNewsFeed(); renderSigs(); renderCal(); } catch {}
+      if (announce) {
+        const n = (state.rawNews || []).length;
+        const p = (state.pats || []).length;
+        toast("Catch-up done · " + n + " headlines · " + p + " setups (local)");
+      }
+    }, 3500);
   }
 
   async function runSource(i) {
@@ -1801,7 +1800,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     saveSeenNews();
     if (isInitialBoot) return;
 
-    const btc = freshNews.filter(n => RE_BTC.test(n.title)).sort((a, b) => b.score - a.score || b.ts - a.ts);
+    const btc = freshNews.filter(n => n && RE_BTC.test(String(n.title || ""))).sort((a, b) => b.score - a.score || b.ts - a.ts);
     if (btc.length) {
       const b = btc[0], sideTxt = b.side === "L" ? "BULLISH" : "BEARISH";
       toast(`⚡ BTC ${sideTxt}: ${b.title.slice(0, 90)}${b.title.length > 90 ? "…" : ""}`);
@@ -1822,6 +1821,10 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       return `<span class="ind-pill ${p && p.chg > 0 ? "up" : p && p.chg < 0 ? "down" : "mu"}">${esc(t.mkt.n)} ${p ? fmt(p.px, dec) + " · " + fmtP(p.chg) : "price loading"}</span>`;
     }).join("");
   }
+  function clockTime(ts) {
+    if (!ts) return "";
+    try { return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch { return ""; }
+  }
   function renderNewsFeed() {
     const box = $("news-feed");
     if (!box) return;
@@ -1831,16 +1834,18 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (state.newsFilter === "L") return n.side === "L";
       if (state.newsFilter === "S") return n.side === "S";
       if (state.newsFilter === "fresh") return n.ts && (now - n.ts <= 15 * 60e3);
-      if (state.newsFilter === "btc") return RE_BTC.test(n.title);
+      if (state.newsFilter === "btc") return RE_BTC.test(String(n.title || ""));
       return true;
-    }).slice(0, 35);
+    }).slice(0, 40);
 
     if ($("cnt-news")) $("cnt-news").textContent = list.length;
     if (!list.length) {
       box.innerHTML = '<div class="idle" style="margin:12px 0"><i></i>No matching headlines in this filter. Scanner runs lightly…</div>';
       return;
     }
-    box.innerHTML = list.map(n => {
+    const top = list.slice(0, 1);
+    const more = list.slice(1);
+    const row = n => {
       const biasLabel = n.side === "L" ? "Bullish" : n.side === "S" ? "Bearish" : "Neutral";
       const biasClass = n.side === "L" ? "win" : n.side === "S" ? "high" : "medium";
       const isBreaking = n.ts && (now - n.ts <= 10 * 60e3);
@@ -1848,12 +1853,13 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         ? `<a class="cal-t" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} ↗</a>`
         : `<div class="cal-t">${esc(n.title)}</div>`;
       const sourceCount = credibleSourceList(n).length;
-      const metaParts = [n.ts ? ago(n.ts) : "Live", sourceCount ? `${sourceCount} verified publisher${sourceCount === 1 ? "" : "s"}` : "source unverified", ...(n.tags || [])].filter(Boolean);
+      const when = n.ts ? (clockTime(n.ts) + " · " + ago(n.ts)) : "Live";
+      const metaParts = [when, sourceCount ? `${sourceCount} verified publisher${sourceCount === 1 ? "" : "s"}` : "source unverified", ...(n.tags || [])].filter(Boolean);
       const g = state.gate && state.gate[n.id];
       return `<div class="cal-item">
         <div style="min-width:0">
           ${titleHtml}
-          <div class="cal-m">${RE_BTC.test(n.title) ? '<span class="tag btc-tag">BTC</span> ' : ""}${g ? `<span class="tag ${g.st === "NO TRADE" ? "" : "conf-ok"}">${esc(g.st)}${g.why ? " · " + esc(g.why) : ""}</span> ` : ""}${esc(metaParts.join("  ·  "))}</div>
+          <div class="cal-m">${RE_BTC.test(String(n.title || "")) ? '<span class="tag btc-tag">BTC</span> ' : ""}${g ? `<span class="tag ${g.st === "NO TRADE" ? "" : "conf-ok"}">${esc(g.st)}${g.why ? " · " + esc(g.why) : ""}</span> ` : ""}${esc(metaParts.join("  ·  "))}</div>
         </div>
         <div class="badges">
           ${isBreaking ? '<span class="soon">NEW</span>' : ""}
@@ -1861,7 +1867,17 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
           ${newsPriceHtml(n)}
         </div>
       </div>`;
-    }).join("");
+    };
+    let html = top.map(row).join("");
+    if (more.length) {
+      html += `<details class="drop-more" style="margin-top:8px">
+        <summary style="cursor:pointer;font-weight:700;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;list-style:none">
+          More live news · ${more.length} older headline${more.length > 1 ? "s" : ""} ▾
+        </summary>
+        <div style="margin-top:6px">${more.map(row).join("")}</div>
+      </details>`;
+    }
+    box.innerHTML = html;
   }
 
   $("news-flt").onclick = e => {
@@ -1932,6 +1948,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   const SUDDEN = /\b(breaking|just in|flash|urgent|alert|emergency|halt(ed)?|suspended|delist|hack(ed)?|exploit|liquidat|flash crash|fomc|rate decision)\b/i;
 
   function score(title) {
+    title = String(title || "");
     let s = 0, pos = 0, neg = 0; const tags = [];
     for (const [re, tag, w] of RULES) {
       if (re.test(title)) { s += w; if (w > 0) pos += w; else neg += w; if (!tags.includes(tag)) tags.push(tag); }
@@ -3159,30 +3176,37 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       box.innerHTML = '<div class="idle"><i></i>No signal passed all multi-timeframe, order-flow, and backtest accuracy gates right now. Waiting for A+ setups protects capital.</div>';
       return;
     }
-    box.innerHTML = list.map(n => {
+    const fullCard = n => {
       const isNews = String(n.id || "").startsWith("n|") || n.cat === "news" || (n.tags && n.tags.some(t => ["Regulation","Macro","Flow","Security","Price","Gold","World","Election"].includes(t)));
       const isAuto = String(n.id || "").startsWith("a|") || (n.tags && n.tags.includes("Autonomous"));
-      const lab = isNews
-        ? (n.side === "L" ? "News Long" : "News Short")
-        : isAuto
-          ? (n.side === "L" ? "Auto Long" : "Auto Short")
-          : (n.side === "L" ? "Long" : "Short");
+      const lab = isNews ? (n.side === "L" ? "News Long" : "News Short") : isAuto ? (n.side === "L" ? "Auto Long" : "Auto Short") : (n.side === "L" ? "Long" : "Short");
       const t = n.link
         ? `<a class="sig-title" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} ↗</a>`
         : `<span class="sig-title">${esc(n.title)}</span>`;
       const confHtml = (n.score >= 90 ? '<span class="tag conf-ok">Confirmed 90+</span>' : "") + (n.confluence || []).map(c => `<span class="tag conf-ok">${esc(c)}</span>`).join("");
       const tr = trades[n.id + "|" + n.page], isLive = !!tr && !tr.done;
       const hot = n.score >= 90 || isLive, fresh = hot && !(tr && tr.done) && Date.now() - n.ts < 10 * 60e3;
-      const stale = false;
-      const hy = stale ? (n.hypo.res === "win" ? ["missed-win", "MISSED · target was hit (+1.5R)"] : n.hypo.res === "loss" ? ["missed-loss", "MISSED · stop was hit (-1R)"] : ["missed-open", "MISSED · still running"]) : null;
-      const badge = (isLive ? '<span class="tag live-tag">● LIVE</span>' : "") + (fresh ? '<span class="tag new-tag">NEW</span>' : "") + (isNews ? '<span class="tag" style="background:var(--ac-bg);color:var(--ac);border-color:var(--ac)">NEWS</span>' : "") + (isAuto ? '<span class="tag" style="background:var(--gold-bg);color:var(--gold);border-color:var(--gold)">AUTO</span>' : "") + (hy ? `<span class="tag ${hy[0]}">${hy[1]}</span>` : "");
+      const when = n.ts ? (clockTime(n.ts) + " · " + ago(n.ts)) : "";
+      const badge = (isLive ? '<span class="tag live-tag">● LIVE</span>' : "") + (fresh ? '<span class="tag new-tag">NEW</span>' : "") + (isNews ? '<span class="tag" style="background:var(--ac-bg);color:var(--ac);border-color:var(--ac)">NEWS</span>' : "") + (isAuto ? '<span class="tag" style="background:var(--gold-bg);color:var(--gold);border-color:var(--gold)">AUTO</span>' : "");
       return `<article class="sig ${n.side}${hot ? " hot" : ""}${fresh ? " fresh" : ""}">
         <div class="sig-side">${n.side === "L" ? "▲ " : "▼ "}${lab}</div>
-        <div>${t}<div class="sig-meta">${badge}<span>${ago(n.ts)}</span>${n.note ? `<span class="tag">${esc(n.note)}</span>` : ""}${confHtml}</div></div>
+        <div>${t}<div class="sig-meta">${badge}<span>${esc(when)}</span>${n.note ? `<span class="tag">${esc(n.note)}</span>` : ""}${confHtml}</div></div>
         <div class="sig-score" title="Rule-based setup score, not a win probability"><b>${n.score}</b><i><u style="width:${n.score}%"></u></i></div>
         ${lvlHtml(n)}
       </article>`;
-    }).join("");
+    };
+    const top = list.slice(0, 1);
+    const more = list.slice(1);
+    let html = top.map(fullCard).join("");
+    if (more.length) {
+      html += `<details class="drop-more" style="margin:10px 0">
+        <summary style="cursor:pointer;font-weight:700;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:10px">
+          More signals · ${more.length} additional ▾
+        </summary>
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">${more.map(fullCard).join("")}</div>
+      </details>`;
+    }
+    box.innerHTML = html;
   }
 
   $("sigs").onclick = e => {
@@ -3375,7 +3399,13 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         cdBadge = `<span class="soon" data-cal-ts="${e.ts}">${formatCalCountdown(e.ts - now)}</span>`;
       } else if (isRecentEnd(e)) {
         const endStr = new Date(endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        cdBadge = `<span class="tag">ENDED · ${endStr}</span>`;
+        cdBadge = `<span class="tag">CLOSED · ${endStr}</span>`;
+        try {
+          const dec = calEventDecision(e);
+          if (dec.side === "L") cdBadge += ` <span class="tag" style="background:var(--up-bg);color:var(--up);border-color:var(--up)">▲ LONG</span>`;
+          else if (dec.side === "S") cdBadge += ` <span class="tag" style="background:var(--down-bg);color:var(--down);border-color:var(--down)">▼ SHORT</span>`;
+          else cdBadge += ` <span class="tag">WAIT</span>`;
+        } catch {}
       }
       const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Time n/a";
       const dayStr = e.ts ? new Date(e.ts).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
@@ -3440,7 +3470,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         .sort((a, b) => b.ts - a.ts)
         .slice(0, 2);
       newsHits.forEach(n => {
-        reasons.push((n.side === "L" ? "bullish news" : "bearish news") + ": “" + String(n.title).slice(0, 70) + (n.title.length > 70 ? "…" : "") + "”");
+        const ttl = String(n.title || "");
+        const when = n.ts ? clockTime(n.ts) + " · " + ago(n.ts) : "";
+        reasons.push((n.side === "L" ? "bullish news" : "bearish news") + (when ? " (" + when + ")" : "") + ': "' + ttl.slice(0, 70) + (ttl.length > 70 ? "…" : "") + '"');
       });
 
       // Live / recent calendar
@@ -3449,7 +3481,9 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       ).slice(0, 2);
       calHits.forEach(e => {
         const live = Math.abs(e.ts - Date.now()) < 45 * 60e3 && !e.actual;
-        reasons.push((live ? "LIVE meeting" : "recent meeting") + ": " + e.title + (e.actual ? " (actual " + e.actual + ")" : ""));
+        const ttl = String(e.title || "event");
+        const when = e.ts ? clockTime(e.ts) : "";
+        reasons.push((live ? "LIVE meeting" : "recent meeting") + (when ? " (" + when + ")" : "") + ": " + ttl + (e.actual ? " (actual " + e.actual + ")" : ""));
       });
 
       // 24h context
@@ -3602,49 +3636,52 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   /* ==========================================================================
      ECONOMIC CALENDAR WITH LIVE SECOND-BY-SECOND COUNTDOWNS
      ========================================================================== */
-  const CAL_NAMES = ["Calendar: ShowMyTrades", "Calendar: ForexFactory", "Calendar: Biquote"];
+  const CAL_NAMES = ["Calendar: ForexFactory", "Calendar: ShowMyTrades"];
   async function fetchJsonDirectOrProxy(url, ms = 7000) {
     try {
       const r = await fetchT(url, ms);
-      if (r.ok) return await r.json();
+      if (r.ok) {
+        const t = await r.text();
+        if (t.length > 20) {
+          try { return JSON.parse(t); } catch {}
+        }
+      }
     } catch {}
-    // CORS fallback via relays
     for (const mk of (typeof RELAYS !== "undefined" ? RELAYS : [])) {
       try {
-        const r = await fetchT(mk(url), Math.max(ms, 9000));
+        const r = await fetchT(mk(url), Math.max(ms, 10000));
         if (!r.ok) continue;
-        const t = await r.text();
+        let t = await r.text();
         if (t.length < 20) continue;
+        // allorigins sometimes wraps as {contents:"..."}
+        try {
+          const outer = JSON.parse(t);
+          if (outer && typeof outer.contents === "string") t = outer.contents;
+          else return outer;
+        } catch {}
         return JSON.parse(t);
       } catch {}
     }
     throw new Error("calendar fetch failed");
   }
+  function mapFFCal(j) {
+    return (Array.isArray(j) ? j : []).map(e => ({
+      title: e.title || e.event || "Event",
+      country: e.country || e.currency || "",
+      impact: String(e.impact || e.importance || "").toLowerCase().replace("red", "high").replace("orange", "medium").replace("yellow", "low"),
+      ts: Date.parse(e.date || e.datetime || e.time || "") || 0,
+      forecast: e.forecast || "", previous: e.previous || e.prev || "", actual: e.actual || ""
+    }));
+  }
   const CAL_SOURCES = [
+    async () => mapFFCal(await fetchJsonDirectOrProxy("https://nfs.faireconomy.media/ff_calendar_thisweek.json", 9000)),
     async () => {
-      const j = await fetchJsonDirectOrProxy("https://nfs.faireconomy.media/ff_calendar_thisweek.json", 8000);
-      return (Array.isArray(j) ? j : []).map(e => ({
-        title: e.title || "Event", country: e.country || "",
-        impact: String(e.impact || "").toLowerCase(),
-        ts: Date.parse(e.date) || 0, forecast: e.forecast || "", previous: e.previous || "", actual: e.actual || ""
-      }));
-    },
-    async () => {
-      const j = await fetchJsonDirectOrProxy("https://showmytrades.com/api/public/calendar/v1?impact=high,medium&days=7", 8000);
-      return (j.events || []).map(e => ({
-        title: e.title || "Event", country: e.currency || "",
+      const j = await fetchJsonDirectOrProxy("https://showmytrades.com/api/public/calendar/v1?impact=high,medium&days=7", 9000);
+      return (j.events || j.data || (Array.isArray(j) ? j : [])).map(e => ({
+        title: e.title || e.event || "Event", country: e.currency || e.country || "",
         impact: String(e.impact || "low").toLowerCase(),
-        ts: Date.parse(e.time) || (e.ts ? e.ts * 1000 : 0),
+        ts: Date.parse(e.time || e.date || "") || (e.ts ? e.ts * 1000 : 0),
         forecast: e.forecast || "", previous: e.previous || "", actual: e.actual || ""
-      }));
-    },
-    async () => {
-      // TradingEconomics-style public JSON often blocked; try ForexFactory mirror via proxy text parse as last resort
-      const j = await fetchJsonDirectOrProxy("https://nfs.faireconomy.media/ff_calendar_thisweek.json", 8000);
-      return (Array.isArray(j) ? j : []).map(e => ({
-        title: e.title || "Event", country: e.country || "",
-        impact: String(e.impact || "").toLowerCase(),
-        ts: Date.parse(e.date) || 0, forecast: e.forecast || "", previous: e.previous || "", actual: e.actual || ""
       }));
     }
   ];
@@ -3813,7 +3850,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     const bnCal = $("bn-cnt-cal");
     if (bnCal) { bnCal.textContent = filtered.length; bnCal.classList.toggle("on", filtered.length > 0); }
     if (!filtered.length) {
-      box.innerHTML = '<div class="idle" style="margin:12px 0"><i></i>No matching meetings for this filter. Try Upcoming or All.</div>';
+      box.innerHTML = '<div class="idle" style="margin:12px 0"><i></i>No matching meetings for this filter. Try Next, Closed, or All.</div>';
       $("cal-status").textContent = ev.length ? `0 of ${ev.length} shown` : "Calendar unavailable";
       setLed("led-c", ev.length ? "g" : "r");
       renderOverviewMeetings();
@@ -3844,25 +3881,51 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         cdBadge = `<span class="soon" data-cal-ts="${e.ts}">${formatCalCountdown(e.ts - now)}</span>`;
       } else if (isPast(e)) {
         const endStr = e.ts ? new Date(Math.min(endedAt, e.actual ? now : endedAt)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-        cdBadge = `<span class="tag" style="background:var(--panel3);border-color:var(--line2)">ENDED${endStr ? " · " + endStr : ""}</span>`;
+        cdBadge = `<span class="tag" style="background:var(--panel3);border-color:var(--line2)">CLOSED${endStr ? " · " + endStr : ""}</span>`;
+      }
+      // Decision for closed / printed events
+      let decisionBadge = "";
+      if (isPast(e) || e.actual) {
+        const dec = calEventDecision(e);
+        if (dec.side === "L") decisionBadge = `<span class="tag" style="background:var(--up-bg);color:var(--up);border-color:var(--up)">▲ LONG</span>`;
+        else if (dec.side === "S") decisionBadge = `<span class="tag" style="background:var(--down-bg);color:var(--down);border-color:var(--down)">▼ SHORT</span>`;
+        else decisionBadge = `<span class="tag">WAIT</span>`;
+        if (dec.note) extra.push(dec.note);
       }
       const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Time n/a";
       const startEnd = e.ts
         ? (isPast(e)
-          ? `Started ${timeStr}` + (endedAt ? ` · Ended ${new Date(endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "")
-          : `Starts ${timeStr}`)
+          ? `Started ${timeStr}` + (endedAt ? ` · Closed ${new Date(endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "")
+          : `Next ${timeStr}`)
         : "Time n/a";
       const liveClass = isLive(e) ? ' style="border-left:3px solid var(--down);background:color-mix(in srgb,var(--down) 8%,var(--panel))"' : "";
-      const pastClass = isPast(e) && !isLive(e) ? ' style="opacity:.85"' : "";
+      const pastClass = isPast(e) && !isLive(e) ? ' style="opacity:.9"' : "";
       html += `<div class="cal-item"${liveClass || pastClass}>
         <div style="min-width:0"><div class="cal-t">${esc(e.title)}</div>
           <div class="cal-m">${esc([e.country, startEnd, ...extra].filter(Boolean).join("  ·  "))}</div></div>
-        <div class="badges">${cdBadge}<span class="impact ${e.impact}">${e.impact === "high" ? "High" : "Medium"}</span></div>
+        <div class="badges">${cdBadge}${decisionBadge}<span class="impact ${e.impact}">${e.impact === "high" ? "High" : "Medium"}</span></div>
       </div>`;
     });
     box.innerHTML = html;
     renderOverviewMeetings();
     try { renderGlobalLive(); } catch {}
+  }
+
+  function calEventDecision(e) {
+    const title = String(e.title || "").toLowerCase();
+    const isRate = /rate|fomc|interest|powell|fed/.test(title);
+    const isInfl = /cpi|pce|ppi|inflation/.test(title);
+    const isJobs = /nfp|non-?farm|payroll|unemployment|jobless/.test(title);
+    const actual = parseNumish(e.actual);
+    const forecast = parseNumish(e.forecast);
+    if (actual == null || forecast == null) return { side: "U", note: e.actual ? "Print in — no clear bias" : "No print yet" };
+    // Soft data / dovish → LONG crypto; hot → SHORT
+    if (isInfl || isJobs || isRate) {
+      if (actual < forecast) return { side: "L", note: `Soft print ${e.actual} vs ${e.forecast} → LONG bias` };
+      if (actual > forecast) return { side: "S", note: `Hot print ${e.actual} vs ${e.forecast} → SHORT bias` };
+      return { side: "U", note: `In-line ${e.actual}` };
+    }
+    return { side: "U", note: "Event closed" };
   }
 
   $("cal-flt").onclick = e => {
@@ -4638,7 +4701,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
      FEED HEALTH DIAGNOSTICS
      ========================================================================== */
   const health = {};
-  const KNOWN = ["WS: Binance Spot", "WS: Bybit Spot", "Price: Binance", "Price: Bybit", "Derivs: Binance Futures", ...NEWS_NAMES, ...CAL_NAMES];
+  const KNOWN = ["WS: Binance Spot", "WS: Bybit Spot", "Price: Binance", "Price: Bybit", ...NEWS_NAMES, ...CAL_NAMES];
   function markH(n, ok, ms, err) {
     const h = health[n] || (health[n] = { okAt: 0, fails: 0, ms: 0, err: "" });
     if (ok) { h.okAt = Date.now(); h.fails = 0; if (ms) h.ms = ms; } else { h.fails++; h.err = err || ""; }
@@ -4649,26 +4712,25 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     catch (e) { markH(n, false, 0, String((e && e.message) || e)); throw e; }
   }
   function renderHealth() {
+    // Do not rebuild the VPS input — it is static HTML so typing/paste works
     const labelOf = n => {
       if (n.startsWith("WS:")) return "Live Price Stream";
-      if (n.startsWith("Derivs:")) return "Derivatives Data";
       if (n.startsWith("Price:")) return "Price Feed";
       if (n.startsWith("News:") || n.startsWith("RSS:") || n.startsWith("Feed:")) return "News Source";
       if (n.startsWith("Calendar:")) return "Calendar Source";
-      if (n.includes("Binance announcements")) return "Exchange Notices";
-      if (n.includes("World news")) return "World News";
       return "Data Source";
     };
     const groups = {};
     KNOWN.forEach(n => {
       const lab = labelOf(n);
-      const h = health[n];
-      if (!groups[lab]) groups[lab] = { ok: 0, fail: 0, total: 0, lastOk: 0, ms: [] };
+      const hh = health[n];
+      if (!groups[lab]) groups[lab] = { ok: 0, fail: 0, total: 0, lastOk: 0, ms: [], names: [] };
       const g = groups[lab];
       g.total++;
-      if (h) {
-        if (h.okAt && h.fails === 0) { g.ok++; g.lastOk = Math.max(g.lastOk, h.okAt); if (h.ms) g.ms.push(h.ms); }
-        else if (h.fails) g.fail++;
+      g.names.push(n);
+      if (hh) {
+        if (hh.okAt && hh.fails === 0) { g.ok++; g.lastOk = Math.max(g.lastOk, hh.okAt); if (hh.ms) g.ms.push(hh.ms); }
+        else if (hh.fails) g.fail++;
       }
     });
     const feedRows = Object.entries(groups).map(([lab, g]) => {
@@ -4680,58 +4742,64 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         : someOk ? `${g.ok}/${g.total} working` : `Failing (${g.fail} issues)`;
       return `<div class="cal-item"><div style="display:flex;gap:10px;align-items:center"><i class="led ${led}"></i><span class="cal-t">${esc(lab)}</span></div><span class="cal-m mono">${txt}</span></div>`;
     }).join("");
+    const box = $("health");
+    if (box) box.innerHTML = `<h3 style="margin-top:0">Live feed status</h3>${feedRows || '<div class="idle" style="margin:8px 0"><i></i>No feed checks yet</div>'}`;
+    // Keep status text in sync without touching the input value while focused
+    const st = $("srv-status");
+    const inp = $("srv-url");
+    if (st && inp && document.activeElement !== inp) {
+      if (SERVER_URL) {
+        st.textContent = "Configured: " + SERVER_URL;
+        if (!inp.value) inp.value = SERVER_URL;
+      } else if (!inp.value) {
+        st.textContent = "Not set — paste worker URL then Save";
+      }
+    }
+  }
 
-    const srv = SERVER_URL || "";
-    $("health").innerHTML = `
-      <div class="panel" style="padding:14px 16px;margin-bottom:12px;border-left:4px solid var(--gold)">
-        <div style="font-weight:800;margin-bottom:6px">Background server (VPS worker)</div>
-        <div class="mu" style="font-size:12.5px;margin-bottom:10px;line-height:1.5">
-          A browser tab cannot scan markets while closed. Run the worker on a VPS 24/7, then point this dashboard at it.
-          Next open will catch up news + signals from the last 48 hours.
-        </div>
-        <div class="tools" style="margin:0;gap:8px">
-          <input id="srv-url" type="url" placeholder="https://your-vps-ip:8787" value="${esc(srv)}" style="flex:1;min-width:180px;height:34px">
-          <button type="button" class="sm primary" id="srv-save">Save</button>
-          <button type="button" class="sm" id="srv-test">Test &amp; Catch up</button>
-          <button type="button" class="sm" id="srv-clear">Clear</button>
-        </div>
-        <div id="srv-status" class="mu mono" style="font-size:12px;margin-top:8px">${srv ? "Configured: " + esc(srv) : "Not configured — local only while this tab is open"}</div>
-      </div>
-      <h3 style="margin-top:4px">Live feed status</h3>
-      ${feedRows || '<div class="idle" style="margin:8px 0"><i></i>No feed checks yet</div>'}`;
-
-    const status = $("srv-status");
-    $("srv-save").onclick = () => {
-      const v = setServerUrl($("srv-url").value);
-      status.textContent = v ? "Saved: " + v : "Cleared";
-      toast(v ? "Server URL saved" : "Server cleared");
-    };
-    $("srv-clear").onclick = () => {
+  function bindServerControls() {
+    const inp = $("srv-url"), st = $("srv-status");
+    if (!inp || inp.dataset.bound) return;
+    inp.dataset.bound = "1";
+    if (SERVER_URL) inp.value = SERVER_URL;
+    if (st) st.textContent = SERVER_URL ? ("Configured: " + SERVER_URL) : "Not set — paste worker URL then Save";
+    $("srv-save") && ($("srv-save").onclick = () => {
+      const v = setServerUrl(inp.value);
+      if (st) st.textContent = v ? ("Saved: " + v) : "Cleared";
+      toast(v ? "Server URL saved (24/7 worker)" : "Server cleared");
+    });
+    $("srv-clear") && ($("srv-clear").onclick = () => {
       setServerUrl("");
-      $("srv-url").value = "";
-      status.textContent = "Not configured — local only while this tab is open";
+      inp.value = "";
+      if (st) st.textContent = "Not set — paste worker URL then Save";
       toast("Server cleared");
-    };
-    $("srv-test").onclick = async () => {
-      const v = setServerUrl($("srv-url").value);
+    });
+    $("srv-test") && ($("srv-test").onclick = async () => {
+      const raw = inp.value;
+      if (isPlaceholderServer(raw)) {
+        if (st) st.textContent = "Use a real IP, e.g. http://203.0.113.10:8787 — not YOUR_VPS_IP";
+        toast("YOUR_VPS_IP is a placeholder — put your real VPS address", "err");
+        return;
+      }
+      const v = setServerUrl(raw);
       if (!v) { toast("Enter a server URL first", "err"); return; }
-      status.textContent = "Contacting " + v + " …";
+      if (st) st.textContent = "Contacting " + v + " …";
       try {
-        const h = await (await fetchT(v + "/api/health", 6000)).json();
-        status.textContent = "Online · uptime " + Math.round((h.uptimeSec || 0) / 60) + "m · news " + (h.news || 0) + " · signals " + (h.pats || 0);
+        const hh = await (await fetchT(v + "/api/health", 8000)).json();
+        if (st) st.textContent = "Online · uptime " + Math.round((hh.uptimeSec || 0) / 60) + "m · news " + (hh.news || 0) + " · signals " + (hh.pats || 0);
         toast("Server healthy — catching up…");
         await catchUpFromServer(true);
         evaluate();
       } catch (e) {
-        status.textContent = "Unreachable: " + v;
-        toast("Server unreachable", "err");
+        if (st) st.textContent = "Unreachable: " + v + " — start worker: node worker.js";
+        toast("Cannot reach worker. On VPS run: node worker.js  (port 8787, firewall open)", "err");
       }
-    };
+    });
   }
 
   function onTab(id) {
     if (id === "hist") renderHist();
-    if (id === "health") renderHealth();
+    if (id === "health") { renderHealth(); }
     if (id === "agents") {
       runAutonomousAgentAsync(MARKETS[state.page].map(m => m.s), true)
         .then(() => { renderAutonomousAgent(); renderAgentTrace(); })
@@ -5068,48 +5136,28 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     installEv = null; $("btn-install").hidden = true;
   };
 
-  // Boot Sequence — show cached data first, then refresh
+  // Boot Sequence — local only (built-in). No VPS required.
   connectBinanceWS();
   connectBybitWS();
-  catchUpFromServer(true);                    // if a signal server is configured, pull missed items
-  setPage(state.page);                        // builds cards from restored prices immediately
+  setPage(state.page);
   ALL.forEach(m => updateCard(m.s));
   renderMTF();
-  evaluate();                                 // signals from last session (trades + pats + verified news)
-  renderNewsFeed();                           // previous headlines from localStorage right away
+  evaluate();
+  renderNewsFeed();
   renderHist();
   const savedTab = store.get("ts_tab", "overview");
   showTab(["overview", "sig", "chart", "cal", "hist", "agents", "health"].includes(savedTab) ? savedTab : "overview");
+  try { bindServerControls(); } catch {}
+  // Manual catch-up button (Health)
+  $("btn-local-catchup") && ($("btn-local-catchup").onclick = () => { localCatchUp(true); toast("Catch-up started…"); });
   renderOverviewSigs();
   renderOverviewMeetings();
   updateSoundChip();
   if ($("fx-rate")) $("fx-rate").textContent = state.usdInr.toFixed(2);
   updateCalc();
 
-  // Gap notice + force full news/calendar catch-up for time away
-  (function afterBootCatchUp() {
-    const gapMs = lastOpen ? Date.now() - lastOpen : 0;
-    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-    const cachedNews = (state.rawNews || []).filter(n => n && n.ts && Date.now() - n.ts < 48 * 3600e3).length;
-    const cachedPats = (state.pats || []).length;
-    if (offline) {
-      toast("Offline — showing " + cachedNews + " cached headlines · " + cachedPats + " signals. Will refresh when online.");
-    } else if (gapMs > 5 * 60e3) {
-      const mins = Math.round(gapMs / 60000);
-      const gapLabel = mins < 90 ? mins + " min" : (mins / 60).toFixed(1) + " h";
-      toast("Back after " + gapLabel + " · restoring " + cachedNews + " headlines · " + cachedPats + " signals · scanning feeds…");
-    } else if (cachedNews || cachedPats) {
-      // Quiet restore
-    }
-    // Always force a full news pass on open so missed headlines appear
-    NEWS_NAMES.forEach((_, i) => { newsAt[i] = 0; });
-    last.news = 0;
-    refreshNews(true);
-    // Calendar + server catch-up + re-verify
-    setTimeout(() => { try { refreshCal(); } catch {} }, 800);
-    setTimeout(() => { catchUpFromServer(true); }, 1200);
-    setTimeout(() => { newsDirty = true; verifyAndEvaluate(); evaluate(); renderMoveWhy(); }, 2800);
-  })();
+  // Built-in catch-up every time the page opens
+  localCatchUp(true);
 
   refreshFxRate();
   refreshMTFAndATR();
@@ -5136,7 +5184,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     if (!document.hidden) {
       SYMS.forEach(s => dirty.add(s)); flushPrices(); renderMTF();
       NEWS_NAMES.forEach((n, i) => { newsAt[i] = 0; });
-      catchUpFromServer(true); tick();
+      localCatchUp(false); tick();
     }
   });
   setInterval(() => { if (!document.hidden) renderSigs(); }, 30000);
