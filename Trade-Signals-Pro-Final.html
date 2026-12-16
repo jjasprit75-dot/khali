@@ -150,7 +150,8 @@ body:not(.tab-overview) .bias,
 body:not(.tab-overview) #flow,
 body:not(.tab-overview) #live,
 body:not(.tab-overview) #ov-sigs,
-body:not(.tab-overview) #ov-meet{display:none!important}
+body:not(.tab-overview) #ov-meet,
+body:not(.tab-overview) #move-why{display:none!important}
 #ov-sigs, #ov-meet{margin-bottom:14px}
 #ov-sigs h3, #ov-meet h3{margin:12px 2px 8px}
 #ov-sigs .sig{margin-bottom:8px}
@@ -525,7 +526,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </svg>
       </div>
       <span>Trade Signals</span>
-      <small>Final v52 · VPS</small>
+      <small>Final v53 · Catch-up</small>
     </div>
 
     <div class="feeds" aria-label="Data feed status">
@@ -570,6 +571,12 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   <!-- HERO PRICE CARDS -->
   <div class="cards" id="cards"></div>
+
+  <!-- WHY PRICE MOVED (spike / drop explanation) -->
+  <div id="move-why" class="panel" style="padding:12px 16px;margin-bottom:14px;border-left:4px solid var(--ac)">
+    <div style="font-weight:800;font-size:13px;margin-bottom:4px">Why price moved</div>
+    <div id="move-why-body" class="mu" style="font-size:13px;line-height:1.55">Waiting for live prices and headlines…</div>
+  </div>
 
   <!-- MULTI-TIMEFRAME TREND CONFLUENCE MATRIX -->
   <div class="mtf-grid" id="mtf-grid" aria-label="Multi-timeframe trend matrix"></div>
@@ -791,11 +798,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       <div id="auto-agent-board" style="font-size:13px;line-height:1.5;max-height:280px;overflow-y:auto">
         <div class="idle" style="margin:8px 0"><i></i>Waiting for autonomous scan…</div>
       </div>
-      <h3 style="margin:16px 0 8px;font-size:12px">Agent ↔ Dashboard communication (verify)</h3>
-      <div id="agent-trace" class="mono" style="font-size:11.5px;line-height:1.45;max-height:180px;overflow-y:auto;padding:10px;background:var(--panel2);border-radius:10px;border:1px solid var(--line);color:var(--mu)">
-        No exchanges yet. Open this tab or press “Run Autonomous Scan”.
       </div>
-    </div>
 
     <!-- CANDLE PATTERN AGENT -->
     <div class="panel" style="padding:16px;margin-bottom:14px;border-left:4px solid var(--up)">
@@ -3348,31 +3351,41 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     const now = Date.now();
     const isLive = e => e.ts && Math.abs(e.ts - now) < 45 * 60e3 && !e.actual;
     const isUpcoming = e => e.ts && e.ts >= now - 45 * 60e3 && !e.actual;
+    const isRecentEnd = e => e.ts && e.ts < now - 45 * 60e3 && now - e.ts < 8 * 3600e3;
     const list = (state.calEvents || [])
-      .filter(e => (e.impact === "high" || e.impact === "medium") && (isUpcoming(e) || isLive(e)))
+      .filter(e => (e.impact === "high" || e.impact === "medium") && (isUpcoming(e) || isLive(e) || isRecentEnd(e)))
       .sort((a, b) => {
-        const aL = isLive(a) ? 0 : 1, bL = isLive(b) ? 0 : 1;
-        if (aL !== bL) return aL - bL;
+        const rank = e => isLive(e) ? 0 : isUpcoming(e) ? 1 : 2;
+        const ra = rank(a), rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        if (isRecentEnd(a) && isRecentEnd(b)) return (b.ts || 0) - (a.ts || 0);
         return (a.ts || 9e15) - (b.ts || 9e15);
       })
-      .slice(0, 3);
+      .slice(0, 5);
     if (!list.length) {
-      box.innerHTML = '<div class="idle" style="margin:12px 0"><i></i>No upcoming high/medium meetings in the next window.</div>';
+      box.innerHTML = '<div class="idle" style="margin:12px 0"><i></i>No upcoming or recently ended high/medium meetings.</div>';
       return;
     }
     box.innerHTML = list.map(e => {
       let cdBadge = "";
+      const endedAt = e.ts ? e.ts + 45 * 60e3 : 0;
       if (isLive(e)) {
         cdBadge = `<span class="soon" style="background:var(--down);color:#fff;animation:pulse 1s ease-in-out infinite">● LIVE</span>`;
       } else if (e.ts && e.ts > now) {
         cdBadge = `<span class="soon" data-cal-ts="${e.ts}">${formatCalCountdown(e.ts - now)}</span>`;
+      } else if (isRecentEnd(e)) {
+        const endStr = new Date(endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        cdBadge = `<span class="tag">ENDED · ${endStr}</span>`;
       }
       const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Time n/a";
       const dayStr = e.ts ? new Date(e.ts).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
+      const when = isRecentEnd(e)
+        ? `Started ${timeStr} · Ended ${new Date(endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+        : timeStr;
       const liveClass = isLive(e) ? ' style="border-left:3px solid var(--down);background:color-mix(in srgb,var(--down) 8%,var(--panel))"' : "";
       return `<div class="cal-item"${liveClass}>
         <div style="min-width:0"><div class="cal-t">${esc(e.title)}</div>
-          <div class="cal-m">${esc([e.country, dayStr, timeStr].filter(Boolean).join("  ·  "))}</div></div>
+          <div class="cal-m">${esc([e.country, dayStr, when].filter(Boolean).join("  ·  "))}</div></div>
         <div class="badges">${cdBadge}<span class="impact ${e.impact}">${e.impact === "high" ? "High" : "Medium"}</span></div>
       </div>`;
     }).join("");
@@ -3382,9 +3395,76 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     // Autonomous agent cycle (throttled; snapshot → analysis → decisions → state.pats)
     try { runAutonomousAgent(MARKETS[state.page].map(m => m.s), false); } catch (e) { console.warn("autonomous agent", e); }
     renderDec(); renderSigs(); renderOverviewSigs(); renderBt(); checkAlerts(); lockAll(); renderLiveBanner();
+    try { renderMoveWhy(); } catch {}
     if (typeof isTab === "function" && isTab("agents")) {
-      try { renderAutonomousAgent(); renderAgentTrace(); runPatternAgent(); } catch {}
+      try { renderAutonomousAgent(); runPatternAgent(); } catch {}
     }
+  }
+
+  /** Explain why the active market is moving up or down (news + trend + calendar + flow). */
+  function renderMoveWhy() {
+    const box = $("move-why-body");
+    if (!box) return;
+    const mkts = MARKETS[state.page] || [];
+    const lines = [];
+    mkts.forEach(m => {
+      const p = state.prices[m.s];
+      if (!p || !(p.px > 0)) return;
+      const chg = p.chg;
+      const dir = chg > 0.15 ? "up" : chg < -0.15 ? "down" : "flat";
+      const st = state.mtf[m.s] || {};
+      const fl = getFlowRatio(m.s);
+      const reasons = [];
+
+      // Trend
+      if (st["1h"] === 1 && st["4h"] === 1) reasons.push("1H+4H trend bullish");
+      else if (st["1h"] === -1 && st["4h"] === -1) reasons.push("1H+4H trend bearish");
+      else if (st["1h"] || st["4h"]) reasons.push("mixed higher-timeframe trend");
+
+      // Order flow
+      if (fl.tot > 5000) {
+        if (fl.buyPct >= 56) reasons.push("buyers dominate order flow (" + Math.round(fl.buyPct) + "%)");
+        else if (fl.buyPct <= 44) reasons.push("sellers dominate order flow (" + Math.round(100 - fl.buyPct) + "%)");
+      }
+
+      // Recent directional news
+      const newsHits = (state.rawNews || []).concat(state.news || [])
+        .filter(n => n && n.ts && Date.now() - n.ts < 6 * 3600e3 && n.side && n.side !== "U")
+        .filter(n => {
+          const t = (n.title || "").toLowerCase();
+          if (m.n === "BTC" || m.s === "BTCUSDT") return /\b(btc|bitcoin)\b/.test(t) || (n.cat === "macro" && (n.score || 0) >= 70);
+          if (m.n === "ETH" || m.s === "ETHUSDT") return /\b(eth|ethereum)\b/.test(t);
+          if (GOLD_SET.has(m.n)) return /\b(gold|xau|xaut|paxg|bullion)\b/.test(t) || n.cat === "gold" || n.cat === "macro";
+          return false;
+        })
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 2);
+      newsHits.forEach(n => {
+        reasons.push((n.side === "L" ? "bullish news" : "bearish news") + ": “" + String(n.title).slice(0, 70) + (n.title.length > 70 ? "…" : "") + "”");
+      });
+
+      // Live / recent calendar
+      const calHits = (state.calEvents || []).filter(e =>
+        e && e.ts && Math.abs(e.ts - Date.now()) < 3 * 3600e3 && (e.impact === "high" || e.impact === "medium")
+      ).slice(0, 2);
+      calHits.forEach(e => {
+        const live = Math.abs(e.ts - Date.now()) < 45 * 60e3 && !e.actual;
+        reasons.push((live ? "LIVE meeting" : "recent meeting") + ": " + e.title + (e.actual ? " (actual " + e.actual + ")" : ""));
+      });
+
+      // 24h context
+      if (isFinite(chg)) {
+        if (Math.abs(chg) >= 3) reasons.push("large 24h move (" + fmtP(chg) + ") — volatility elevated");
+        else if (Math.abs(chg) < 0.2) reasons.push("quiet 24h range — no strong catalyst yet");
+      }
+
+      if (!reasons.length) reasons.push("no clear catalyst in feeds yet — move may be technical / liquidity");
+
+      const arrow = dir === "up" ? "▲" : dir === "down" ? "▼" : "•";
+      const cls = dir === "up" ? "up" : dir === "down" ? "down" : "mu";
+      lines.push(`<div style="margin-bottom:8px"><b class="${cls}">${arrow} ${esc(m.n)} ${fmtP(chg)}</b> <span class="mu">@ ${fmt(p.px, p.px >= 100 ? 2 : 4)}</span><br><span style="color:var(--tx)">${reasons.map(r => "· " + esc(r)).join("<br>")}</span></div>`);
+    });
+    box.innerHTML = lines.length ? lines.join("") : "Waiting for live prices…";
   }
   let evTimer = 0, evLast = 0;
   function evaluate() {                                          // many things ask for a refresh at once; do it once
@@ -3755,18 +3835,28 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       if (e.previous) extra.push("Previous " + e.previous);
 
       let cdBadge = "";
+      const endedAt = e.ts ? e.ts + 45 * 60e3 : 0; // treat meeting window as ~45m
       if (isLive(e)) {
-        cdBadge = `<span class="soon" style="background:var(--down);color:#fff;animation:pulse 1s ease-in-out infinite">● LIVE</span>`;
+        const leftEnd = endedAt - now;
+        cdBadge = `<span class="soon" style="background:var(--down);color:#fff;animation:pulse 1s ease-in-out infinite">● LIVE</span>` +
+          (leftEnd > 0 ? `<span class="tag" style="margin-left:4px">ends ${formatCalCountdown(leftEnd).replace(/^in /,"in ")}</span>` : "");
       } else if (e.ts && e.ts > now && e.ts - now < 6 * 3600e3) {
         cdBadge = `<span class="soon" data-cal-ts="${e.ts}">${formatCalCountdown(e.ts - now)}</span>`;
       } else if (isPast(e)) {
-        cdBadge = `<span class="tag" style="opacity:.7">Done</span>`;
+        const endStr = e.ts ? new Date(Math.min(endedAt, e.actual ? now : endedAt)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+        cdBadge = `<span class="tag" style="background:var(--panel3);border-color:var(--line2)">ENDED${endStr ? " · " + endStr : ""}</span>`;
       }
       const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Time n/a";
+      const startEnd = e.ts
+        ? (isPast(e)
+          ? `Started ${timeStr}` + (endedAt ? ` · Ended ${new Date(endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "")
+          : `Starts ${timeStr}`)
+        : "Time n/a";
       const liveClass = isLive(e) ? ' style="border-left:3px solid var(--down);background:color-mix(in srgb,var(--down) 8%,var(--panel))"' : "";
-      html += `<div class="cal-item"${liveClass}>
+      const pastClass = isPast(e) && !isLive(e) ? ' style="opacity:.85"' : "";
+      html += `<div class="cal-item"${liveClass || pastClass}>
         <div style="min-width:0"><div class="cal-t">${esc(e.title)}</div>
-          <div class="cal-m">${esc([e.country, timeStr, ...extra].filter(Boolean).join("  ·  "))}</div></div>
+          <div class="cal-m">${esc([e.country, startEnd, ...extra].filter(Boolean).join("  ·  "))}</div></div>
         <div class="badges">${cdBadge}<span class="impact ${e.impact}">${e.impact === "high" ? "High" : "Medium"}</span></div>
       </div>`;
     });
@@ -4651,22 +4741,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }
   }
 
-  function renderAgentTrace() {
-    const box = $("agent-trace");
-    if (!box) return;
-    if (!agentTrace.length) {
-      box.innerHTML = "No exchanges yet. Open this tab or press “Run Autonomous Scan”.";
-      return;
-    }
-    box.innerHTML = agentTrace.slice(0, 12).map(e => {
-      const t = new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      if (e.dir === "in") {
-        return `<div style="margin-bottom:6px"><span class="ac">→ IN</span> ${t} · req ${esc(String(e.requestId || "").slice(-8))} · symbols [${(e.symbols || []).map(s => s.replace("USDT","")).join(", ")}] · prices ${e.priceCount || 0} · candles ${e.candleKeys || 0} · mtf ${e.mtfCount || 0}</div>`;
-      }
-      const dec = (e.decisions || []).map(d => `${d.symbol.replace("USDT","")}:${d.side}${d.conf ? "(" + d.conf + ")" : ""}${d.rejects && d.rejects.length ? " [" + d.rejects[0] + "]" : ""}`).join(" · ");
-      return `<div style="margin-bottom:6px"><span class="up">← OUT</span> ${t} · req ${esc(String(e.requestId || "").slice(-8))} · ${e.latencyMs != null ? e.latencyMs + "ms" : ""} · ${esc(dec || "no decisions")}</div>`;
-    }).join("");
-  }
+  function renderAgentTrace() { /* UI hidden by request — keep no-op for callers */ }
 
   function renderAutonomousAgent() {
     const st = $("auto-agent-status");
@@ -5011,22 +5086,29 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   if ($("fx-rate")) $("fx-rate").textContent = state.usdInr.toFixed(2);
   updateCalc();
 
-  // Gap notice + force full news scan so we catch up what happened while closed
+  // Gap notice + force full news/calendar catch-up for time away
   (function afterBootCatchUp() {
     const gapMs = lastOpen ? Date.now() - lastOpen : 0;
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const cachedNews = (state.rawNews || []).filter(n => n && n.ts && Date.now() - n.ts < 48 * 3600e3).length;
+    const cachedPats = (state.pats || []).length;
     if (offline) {
-      toast("Offline — showing cached prices, news and signals. Will refresh when back online.");
+      toast("Offline — showing " + cachedNews + " cached headlines · " + cachedPats + " signals. Will refresh when online.");
     } else if (gapMs > 5 * 60e3) {
       const mins = Math.round(gapMs / 60000);
-      toast(mins < 90 ? `Back after ${mins} min — loading latest news & signals…` : `Back after ${(mins / 60).toFixed(1)} h — loading latest news & signals…`);
+      const gapLabel = mins < 90 ? mins + " min" : (mins / 60).toFixed(1) + " h";
+      toast("Back after " + gapLabel + " · restoring " + cachedNews + " headlines · " + cachedPats + " signals · scanning feeds…");
+    } else if (cachedNews || cachedPats) {
+      // Quiet restore
     }
-    // Force every news source to run once so we get headlines published while the page was closed
+    // Always force a full news pass on open so missed headlines appear
     NEWS_NAMES.forEach((_, i) => { newsAt[i] = 0; });
     last.news = 0;
     refreshNews(true);
-    // Re-verify stored headlines against current price so signals can re-appear
-    setTimeout(() => { newsDirty = true; verifyAndEvaluate(); }, 2500);
+    // Calendar + server catch-up + re-verify
+    setTimeout(() => { try { refreshCal(); } catch {} }, 800);
+    setTimeout(() => { catchUpFromServer(true); }, 1200);
+    setTimeout(() => { newsDirty = true; verifyAndEvaluate(); evaluate(); renderMoveWhy(); }, 2800);
   })();
 
   refreshFxRate();
