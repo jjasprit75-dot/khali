@@ -865,6 +865,20 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
       <button type="button" id="srv-test" hidden></button>
       <button type="button" id="srv-clear" hidden></button>
     </div>
+    <!-- HYBRID AI AGENT PANEL -->
+    <div class="panel" style="padding:14px 16px;margin-bottom:12px">
+      <div style="font-weight:800;margin-bottom:8px">AI Agent · Hybrid</div>
+      <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:10px">
+        <div><div class="mu" style="font-size:12px">Local cache</div><div id="agent-local-status" style="font-weight:700">Ready</div></div>
+        <div><div class="mu" style="font-size:12px">Cloud Agent</div><div id="agent-cloud-status" style="font-weight:700">Not connected</div></div>
+      </div>
+      <div id="agent-summary" class="mu" style="font-size:13px;margin-bottom:10px">Waiting for first check…</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <input id="agent-url" type="url" aria-label="Cloudflare Worker URL" placeholder="Cloudflare Worker URL" style="flex:1;min-width:220px">
+        <button id="btn-save-agent" type="button" class="primary">Save &amp; connect</button>
+        <button id="btn-catchup" type="button">Check again</button>
+      </div>
+    </div>
     <div class="panel" id="health"></div>
   </section>
 
@@ -5219,6 +5233,43 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }
   });
   setInterval(() => { if (!document.hidden) renderSigs(); }, 30000);
+  /* =========================================================
+     HYBRID AI AGENT (local + optional cloud)
+     ========================================================= */
+  const AGENT_KEY = "ts_agent_url";
+  const getAgentUrl = () => String(store.get(AGENT_KEY, "")).trim();
+
+  async function runHybridCatchup() {
+    const cloudEl = $("agent-cloud-status"), summaryEl = $("agent-summary");
+    $("agent-local-status").textContent = "Ready · " + (state.rawNews || []).length + " news cached";
+    const base = getAgentUrl();
+    let data = null;
+    if (base) {
+      cloudEl.textContent = "Checking…";
+      try { data = await (await fetchT(base.replace(/\/+$/, "") + "/catchup", 8000)).json(); }
+      catch (err) { console.warn("Cloud Agent offline:", err.message); }
+    }
+    if (data) {
+      cloudEl.textContent = "Connected";
+      cloudEl.style.color = "var(--up)";
+      const when = data.updated ? new Date(data.updated).toLocaleString() : "never";
+      summaryEl.textContent = "Cloud Agent has " + ((data.news || []).length) + " news and " + ((data.signals || []).length) + " signals stored. Last update: " + when;
+    } else {
+      cloudEl.textContent = base ? "Offline" : "Not connected";
+      cloudEl.style.color = "var(--mu)";
+      summaryEl.textContent = "Using the local cache only.";
+    }
+  }
+
+  $("agent-url").value = getAgentUrl() || "https://trade-signals-agent.handeshubam.workers.dev";
+  $("btn-save-agent").onclick = () => {
+    const url = $("agent-url").value.trim().replace(/\/+$/, "");
+    store.set(AGENT_KEY, url);
+    toast(url ? "Cloud Agent address saved" : "Cloud Agent removed");
+    runHybridCatchup();
+  };
+  $("btn-catchup").onclick = () => { localCatchUp(true); runHybridCatchup(); };
+  setTimeout(runHybridCatchup, 1800);
 })();
 
 </script>
