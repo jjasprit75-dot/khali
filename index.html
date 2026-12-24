@@ -19,7 +19,7 @@
 <link rel="dns-prefetch" href="https://www.theblock.co">
 <link rel="dns-prefetch" href="https://blockworks.co">
 <link rel="dns-prefetch" href="https://cryptoslate.com">
-<title>Trade Signals Pro · Multi-API Accuracy Edition v57.2</title>
+<title>Trade Signals Pro · Multi-API Accuracy Edition v57.3</title>
 <style>
 /* ==========================================================================
    DESIGN TOKENS & ADAPTIVE THEME PALETTE
@@ -155,11 +155,53 @@ body:not(.tab-overview) #flow,
 body:not(.tab-overview) #live,
 body:not(.tab-overview) #ov-sigs,
 body:not(.tab-overview) #ov-meet,
-body:not(.tab-overview) #move-why{display:none!important}
-#ov-sigs, #ov-meet{margin-bottom:14px}
+body:not(.tab-overview) #move-why,
+body:not(.tab-overview) #ov-agent{display:none!important}
+#ov-sigs, #ov-meet, #ov-agent{margin-bottom:14px}
 #ov-sigs h3, #ov-meet h3{margin:12px 2px 8px}
 #ov-sigs .sig{margin-bottom:8px}
 #ov-meet .cal-item{padding:10px 0}
+
+/* Compact agent signals accordion (overview top) */
+#ov-agent{
+  background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--gold);
+  border-radius:13px;overflow:hidden;box-shadow:var(--shadow);
+}
+#ov-agent-toggle{
+  width:100%;display:flex;align-items:center;gap:10px;justify-content:space-between;
+  background:transparent;border:0;border-radius:0;height:auto;padding:12px 16px;
+  color:var(--tx);font-weight:750;cursor:pointer;text-align:left;
+}
+#ov-agent-toggle:hover{background:var(--panel2)}
+#ov-agent-toggle .ov-agent-left{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+#ov-agent-toggle .ov-agent-title{font-size:13.5px;font-weight:800;letter-spacing:-.01em}
+#ov-agent-toggle .ov-agent-meta{font-size:11.5px;color:var(--mu);font-weight:600}
+#ov-agent-chev{
+  width:22px;height:22px;flex:none;border-radius:6px;background:var(--panel2);border:1px solid var(--line);
+  display:grid;place-items:center;transition:transform .18s ease;
+}
+#ov-agent-chev svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#ov-agent.open #ov-agent-chev{transform:rotate(180deg);background:var(--gold-bg);border-color:color-mix(in srgb,var(--gold) 40%,var(--line));color:var(--gold)}
+#ov-agent-body{display:none;padding:0 14px 14px;border-top:1px solid var(--line)}
+#ov-agent.open #ov-agent-body{display:block}
+#ov-agent-pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.ov-pill{
+  font:700 11px var(--mono);padding:3px 9px;border-radius:99px;
+  background:var(--panel2);border:1px solid var(--line);color:var(--mu);
+}
+.ov-pill.up{color:var(--up);background:var(--up-bg);border-color:color-mix(in srgb,var(--up) 40%,transparent)}
+.ov-pill.down{color:var(--down);background:var(--down-bg);border-color:color-mix(in srgb,var(--down) 40%,transparent)}
+.ov-pill.gold{color:var(--gold);background:var(--gold-bg);border-color:color-mix(in srgb,var(--gold) 40%,transparent)}
+.ov-agent-row{
+  display:grid;grid-template-columns:auto 1fr auto;gap:6px 12px;align-items:start;
+  padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;
+}
+.ov-agent-row:last-child{border-bottom:0}
+.ov-agent-side{font:800 11.5px var(--mono);min-width:58px;padding:3px 8px;border-radius:7px;text-align:center}
+.ov-agent-side.buy{color:var(--up);background:var(--up-bg)}
+.ov-agent-side.sell{color:var(--down);background:var(--down-bg)}
+.ov-agent-side.wait{color:var(--mu);background:var(--panel2)}
+.ov-agent-why{font-size:12px;color:var(--mu);margin-top:3px;line-height:1.4}
 
 /* ==========================================================================
    STICKY ULTRA-LOW-LATENCY HEADER
@@ -530,7 +572,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </svg>
       </div>
       <span>Trade Signals</span>
-      <small>v57.2 · News sources fixed · Local</small>
+      <small>v57.3 · Agent overview · Local</small>
     </div>
 
     <div class="feeds" aria-label="Data feed status">
@@ -596,6 +638,24 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
 
   <!-- LIVE ORDER FLOW -->
   <div id="flow" class="flow" aria-live="off"></div>
+
+  <!-- OVERVIEW: Agent Signals (collapsible dropdown, top of overview) -->
+  <div id="ov-agent" class="open" aria-live="polite">
+    <button type="button" id="ov-agent-toggle" aria-expanded="true" aria-controls="ov-agent-body">
+      <span class="ov-agent-left">
+        <span class="ov-agent-title">⚡ Agent Signals</span>
+        <span class="ov-agent-meta" id="ov-agent-meta">Waiting for scan…</span>
+        <span id="ov-agent-pills-inline"></span>
+      </span>
+      <span id="ov-agent-chev" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+      </span>
+    </button>
+    <div id="ov-agent-body">
+      <div id="ov-agent-pills"></div>
+      <div id="ov-agent-list"><div class="idle" style="margin:8px 0"><i></i>Agent will publish BUY / SELL / WAIT here after the next cycle…</div></div>
+    </div>
+  </div>
 
   <!-- OVERVIEW: top signals (only on Overview tab) -->
   <div id="ov-sigs">
@@ -2975,7 +3035,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
    * Throttled: skips if a cycle ran recently unless force=true.
    */
   let lastAutoAt = 0;
-  const AUTO_MIN_MS = 8000;
+  const AUTO_MIN_MS = 5000;
   function runAutonomousAgent(symbols, force) {
     const now = Date.now();
     if (!force && now - lastAutoAt < AUTO_MIN_MS) return state.lastAgentResult || null;
@@ -3414,6 +3474,90 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
     }).join("");
   }
 
+  /** Overview-top agent panel: compact BUY/SELL/WAIT from autonomous engine */
+  function renderOverviewAgent() {
+    const listEl = $("ov-agent-list");
+    const metaEl = $("ov-agent-meta");
+    const pillsEl = $("ov-agent-pills");
+    const pillsInline = $("ov-agent-pills-inline");
+    if (!listEl) return;
+    const result = state.lastAgentResult;
+    const pageSyms = new Set((MARKETS[state.page] || ALL).map(m => m.s));
+    if (!result || !result.decisions || !result.decisions.length) {
+      if (metaEl) metaEl.textContent = "Waiting for scan…";
+      if (pillsEl) pillsEl.innerHTML = "";
+      if (pillsInline) pillsInline.innerHTML = "";
+      listEl.innerHTML = '<div class="idle" style="margin:8px 0"><i></i>Agent will publish BUY / SELL / WAIT here after the next cycle…</div>';
+      return;
+    }
+    let dec = result.decisions.filter(d => pageSyms.has(d.s) || pageSyms.has(d.sym) || !d.s);
+    // Fallback: if agent used different key names, keep all
+    if (!dec.length) dec = result.decisions.slice();
+    // Prefer actionable first
+    dec = dec.slice().sort((a, b) => {
+      const rank = s => s === "BUY" || s === "SELL" ? 0 : 1;
+      return rank(a.side) - rank(b.side) || (b.confidence || 0) - (a.confidence || 0);
+    });
+    const buys = dec.filter(d => d.side === "BUY").length;
+    const sells = dec.filter(d => d.side === "SELL").length;
+    const waits = dec.filter(d => d.side === "WAIT").length;
+    const lat = result.meta && result.meta.latencyMs != null ? result.meta.latencyMs + " ms" : "—";
+    const when = result.meta && result.meta.processedAt
+      ? new Date(result.meta.processedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      : "";
+    if (metaEl) metaEl.textContent = (when ? when + " · " : "") + buys + " BUY · " + sells + " SELL · " + waits + " WAIT · " + lat;
+    const pillsHtml = `
+      <span class="ov-pill up">▲ ${buys} BUY</span>
+      <span class="ov-pill down">▼ ${sells} SELL</span>
+      <span class="ov-pill">${waits} WAIT</span>
+      <span class="ov-pill gold">${lat}</span>`;
+    if (pillsEl) pillsEl.innerHTML = pillsHtml;
+    if (pillsInline) {
+      const actionable = buys + sells;
+      pillsInline.innerHTML = actionable
+        ? `<span class="ov-pill ${buys ? "up" : "down"}" style="margin-left:4px">${actionable} live</span>`
+        : `<span class="ov-pill" style="margin-left:4px">no trade</span>`;
+    }
+    const rows = dec.slice(0, 8).map(d => {
+      const side = d.side === "BUY" ? "BUY" : d.side === "SELL" ? "SELL" : "WAIT";
+      const cls = side === "BUY" ? "buy" : side === "SELL" ? "sell" : "wait";
+      const label = side === "BUY" ? "▲ BUY" : side === "SELL" ? "▼ SELL" : "WAIT";
+      const name = d.n || d.symbol || (d.s || d.sym || "").replace("USDT", "") || "—";
+      const conf = side === "WAIT" ? "—" : (d.confidence != null ? d.confidence : "—");
+      const why = side === "WAIT"
+        ? ((d.rejectReasons || []).slice(0, 2).join(" · ") || "no setup")
+        : ((d.reasons || []).slice(0, 3).join(" · ") || d.note || "");
+      const levels = side !== "WAIT" && d.entry
+        ? ` · E ${fmt(d.entry, d.entry >= 100 ? 2 : 4)} SL ${fmt(d.sl, d.sl >= 100 ? 2 : 4)} TP ${fmt(d.tp1, d.tp1 >= 100 ? 2 : 4)}${d.rr ? " R:R " + Number(d.rr).toFixed(2) : ""}`
+        : "";
+      return `<div class="ov-agent-row">
+        <span class="ov-agent-side ${cls}">${label}</span>
+        <div style="min-width:0">
+          <div style="font-weight:700">${esc(name)}${esc(levels)}</div>
+          <div class="ov-agent-why">${esc(why)}</div>
+        </div>
+        <span class="tag">${conf}</span>
+      </div>`;
+    }).join("");
+    listEl.innerHTML = rows || '<div class="idle" style="margin:8px 0"><i></i>No decisions for this market.</div>';
+  }
+
+  // Toggle agent dropdown (arrow)
+  (function bindOvAgentToggle() {
+    const root = $("ov-agent"), btn = $("ov-agent-toggle");
+    if (!root || !btn || btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    const openPref = store.get("ts_ov_agent_open", "1") !== "0";
+    root.classList.toggle("open", openPref);
+    btn.setAttribute("aria-expanded", openPref ? "true" : "false");
+    btn.onclick = () => {
+      const open = !root.classList.contains("open");
+      root.classList.toggle("open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      store.set("ts_ov_agent_open", open ? "1" : "0");
+    };
+  })();
+
   function renderOverviewMeetings() {
     const box = $("ov-meet-box");
     if (!box) return;
@@ -3469,7 +3613,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   function evaluateNow() {
     // Autonomous agent cycle (throttled; snapshot → analysis → decisions → state.pats)
     try { runAutonomousAgent(MARKETS[state.page].map(m => m.s), false); } catch (e) { console.warn("autonomous agent", e); }
-    renderDec(); renderSigs(); renderOverviewSigs(); renderBt(); checkAlerts(); lockAll(); renderLiveBanner();
+    renderDec(); renderSigs(); renderOverviewSigs(); renderOverviewAgent(); renderBt(); checkAlerts(); lockAll(); renderLiveBanner();
     try { renderMoveWhy(); } catch {}
     if (typeof isTab === "function" && isTab("agents")) {
       try { renderAutonomousAgent(); runPatternAgent(); } catch {}
@@ -4903,6 +5047,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
         </div>`;
       }).join("");
     }
+    try { renderOverviewAgent(); } catch {}
   }
 
   /* ==========================================================================
@@ -5196,6 +5341,7 @@ html.focus .cards,html.focus .tabs,html.focus .pane,html.focus .status,html.focu
   // Manual catch-up button (Health)
   $("btn-local-catchup") && ($("btn-local-catchup").onclick = () => { localCatchUp(true); toast("Catch-up started…"); });
   renderOverviewSigs();
+  renderOverviewAgent();
   renderOverviewMeetings();
   updateSoundChip();
   if ($("fx-rate")) $("fx-rate").textContent = state.usdInr.toFixed(2);
